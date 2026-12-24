@@ -13,7 +13,6 @@ import com.ahmedsec8.sessionisolation.TraceEvent.SignOutResumed
 import com.ahmedsec8.sessionisolation.TraceEvent.SignOutStarted
 import com.ahmedsec8.sessionisolation.TraceEvent.Step
 import com.ahmedsec8.sessionisolation.TraceEvent.SwitchAttempted
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +23,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -63,7 +63,7 @@ private class ScenarioRun<S : Any>(
     private val scheduler = TestCoroutineScheduler()
     private val job = SupervisorJob()
 
-    override val dispatcher: CoroutineDispatcher = StandardTestDispatcher(scheduler)
+    override val dispatcher: VirtualTimeDispatcher = VirtualTimeDispatcher(StandardTestDispatcher(scheduler))
     override val scope: CoroutineScope =
         CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, failure -> recordFailure(failure) })
     override val backend: ControlledBackend = ControlledBackend(recorder, delivery, job)
@@ -79,6 +79,9 @@ private class ScenarioRun<S : Any>(
 
     /** Coroutines the app may keep for as long as it lives or a session lasts, such as collectors. They are trusted. */
     private var longLived: Set<Job> = emptySet()
+
+    /** Work on real threads that did not end in time. Waiting for it at every step would not help. */
+    private var notWaitedFor: Set<Job> = emptySet()
 
     init {
         check(::state.isInitialized) { "The subject must publish through TestEnvironment.stateFlow()" }
@@ -278,6 +281,7 @@ private class ScenarioRun<S : Any>(
         window(WindowKind.OLD_RESPONSE) {
             release()
             scheduler.runCurrent()
+            repeat(MAX_FOLLOW_UPS) { if (!waitForRealThreads()) return@window }
         }
         window(WindowKind.IDLE) { settle() }
     }
@@ -289,7 +293,7 @@ private class ScenarioRun<S : Any>(
     }
 
     private fun window(kind: WindowKind, block: () -> Unit) {
-        recorder.record(WindowOpened(kind))
+        recorder.record(WindowOpened(kind, busyCoroutines().size))
         block()
         recorder.record(WindowClosed(kind))
     }
@@ -370,15 +374,43 @@ private class ScenarioRun<S : Any>(
         val exposed = subject.exposedState()
         val shown = look(exposed)
         recorder.record(
-            Checkpoint(shown.text, recorder.markersIn(shown.text), matchesTrace = exposed == state.value, shown.waiting, shown.error),
+            Checkpoint(
+                shown.text, recorder.markersIn(shown.text), matchesTrace = exposed == state.value, shown.waiting, shown.error,
+                busyCoroutines().size,
+            ),
         )
     }
 
     private fun checkWork() = recorder.record(WorkChecked(unfinishedWork().size))
 
     private fun settle() {
-        scheduler.advanceTimeBy(settleBudget)
+        repeat(MAX_FOLLOW_UPS) {
+            scheduler.advanceTimeBy(settleBudget)
+            scheduler.runCurrent()
+            if (!waitForRealThreads()) return
+        }
+    }
+
+    /**
+     * Virtual time does not cover work on a real dispatcher such as Dispatchers.IO, so that work gets real time.
+     *
+     * @return true if some of it handed over a result, because that can lead to new work in virtual time.
+     */
+    private fun waitForRealThreads(): Boolean {
+        val before = dispatcher.handedOver
+        fun onRealThreads() = (busyCoroutines() - notWaitedFor).let { it - it.onTestDispatcher() }
+        if (busyCoroutines().isEmpty()) return false
+        if (onRealThreads().isNotEmpty()) {
+            waitFor(REAL_WORK_LIMIT) {
+                scheduler.runCurrent()
+                onRealThreads().isEmpty()
+            }
+            notWaitedFor += onRealThreads()
+        }
+        // Work that has just ended on a real thread hands over its result a moment later.
+        waitFor(HAND_OVER_LIMIT) { busyCoroutines().isEmpty() || dispatcher.handedOver > before }
         scheduler.runCurrent()
+        return dispatcher.handedOver > before
     }
 
     private fun runningCoroutines(): Set<Job> {
@@ -389,7 +421,10 @@ private class ScenarioRun<S : Any>(
 
     private fun unfinishedWork(): Set<Job> = runningCoroutines() - longLived
 
-    /** Work on any other dispatcher runs in real time and cannot be trusted to be idle. */
+    /** The same without those that cannot go on before the backend answers. */
+    private fun busyCoroutines(): Set<Job> = unfinishedWork() - backend.waitingCoroutines()
+
+    /** Work on any other dispatcher runs in real time. */
     private fun Set<Job>.onTestDispatcher(): Set<Job> =
         filter { (it as CoroutineScope).coroutineContext[ContinuationInterceptor] === dispatcher }.toSet()
 
@@ -501,5 +536,7 @@ private class ScenarioRun<S : Any>(
         const val OTHER_USER = "user-b"
         const val MAX_FOLLOW_UPS = 20
         const val QUIET_STEPS = 10
+        val REAL_WORK_LIMIT = 1.seconds
+        val HAND_OVER_LIMIT = 100.milliseconds
     }
 }

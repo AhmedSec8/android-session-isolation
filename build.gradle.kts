@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
 }
 
-version = "0.2.0"
+version = "0.3.0"
 
 tasks.register("verify") {
     group = "verification"

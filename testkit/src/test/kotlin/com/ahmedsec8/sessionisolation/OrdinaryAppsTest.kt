@@ -8,12 +8,14 @@ import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_CLEARED
 import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_SHOWN
 import com.ahmedsec8.sessionisolation.ViolationKind.OTHER_USERS_DATA
 import com.ahmedsec8.sessionisolation.ViolationKind.WRONG_LOADING_STATE
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -105,6 +107,22 @@ class OrdinaryAppsTest {
     fun `an old screen that disappears while the new data loads`() = assertPasses {
         object : App(it) {
             override fun started(now: Screen) = now.copy(data = null, loading = true, error = null)
+        }
+    }
+
+    @Test
+    fun `network and parsing on real background threads`() {
+        val apps = listOf<suspend (suspend () -> String) -> String>(
+            { fetch -> withContext(Dispatchers.IO) { fetch() } },
+            { fetch -> fetch().let { data -> withContext(Dispatchers.Default) { Thread.sleep(3); data } } },
+            { fetch -> withContext(Dispatchers.IO) { fetch() }.also { delay(500) } },
+        )
+        for (onRealThreads in apps) repeat(REAL_THREAD_ROUNDS) {
+            assertPasses {
+                object : App(it) {
+                    override suspend fun fetch(token: String) = onRealThreads { super.fetch(token) }
+                }
+            }
         }
     }
 
@@ -319,5 +337,9 @@ class OrdinaryAppsTest {
             }
         }.run(Scenario.NEXT_LOAD_PENDING)
         assertEquals(OTHER_USERS_DATA, Judge.judge(trace).gravestViolation?.kind)
+    }
+
+    private companion object {
+        const val REAL_THREAD_ROUNDS = 5
     }
 }

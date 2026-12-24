@@ -34,6 +34,7 @@ public class ControlledBackend internal constructor(
         val id: Int,
         val generation: Int,
         val marker: String,
+        val caller: Job,
         val handler: Job?,
     ) {
         var continuation: Continuation<Unit>? = null
@@ -109,6 +110,11 @@ public class ControlledBackend internal constructor(
         requests.filter { it.id in ids }.all { it.handler?.isCompleted == true }
     }
 
+    /** Every coroutine that can do nothing before the driver releases an answer: those that asked, and their parents. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun waitingCoroutines(): Set<Job> = synchronized(lock) { requests.filter { !it.released }.map { it.caller } }
+        .flatMap { caller -> generateSequence(caller) { it.parent } }.toSet()
+
     internal fun recordHandlerStates() {
         val handlers = synchronized(lock) { requests.associate { it.id to it.handler } }
         for ((id, handler) in handlers) recorder.record(HandlerChecked(id, finished = handler?.isCompleted == true))
@@ -120,7 +126,7 @@ public class ControlledBackend internal constructor(
                 "The app sent a token that no synthetic login issued"
             }
             val id = requests.size + 1
-            val request = Pending(id, generation, "[syn:s$generation:r$id]", outermostCoroutine(caller))
+            val request = Pending(id, generation, "[syn:s$generation:r$id]", caller, outermostCoroutine(caller))
             requests += request
             recorder.registerResponse(request.marker)
             recorder.record(RequestReceived(id, generation, request.marker))

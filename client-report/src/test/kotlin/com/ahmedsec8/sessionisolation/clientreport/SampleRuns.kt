@@ -42,6 +42,9 @@ internal enum class SampleApp {
 
     /** Keeps the error after a successful retry. */
     KEEPS_ERRORS,
+
+    /** Compares sessions for data, but shows every error. */
+    UNGUARDED_ERRORS,
 }
 
 private data class SampleState(
@@ -79,7 +82,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
             try {
                 show(asked, environment.backend.respond(asking))
             } catch (failure: SyntheticFailure) {
-                state.update { if (it.session == asked.session) it.copy(loading = false, error = failure.marker) else it }
+                state.update { if (it.session == asked.session || app == SampleApp.UNGUARDED_ERRORS) it.copy(loading = false, error = failure.marker) else it }
             }
         }
     }
@@ -89,7 +92,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
         fun guarded(other: (SampleState) -> SampleState = { it }) =
             state.update { if (it.session == asked.session) it.showing() else other(it) }
         when (app) {
-            SampleApp.CORRECT, SampleApp.KEEPS_ERRORS -> guarded()
+            SampleApp.CORRECT, SampleApp.KEEPS_ERRORS, SampleApp.UNGUARDED_ERRORS -> guarded()
             SampleApp.UNGUARDED -> state.update { it.showing() }
             SampleApp.USER_ID_ONLY -> state.update { if (it.user == asked.user) it.showing() else it }
             SampleApp.COUNTS_OLD_ANSWERS -> guarded { it.copy(news = it.news + 1) }
@@ -108,6 +111,10 @@ private class SampleSubject(private val app: SampleApp, private val environment:
 
     override fun exposedState(): SampleState = state.value
 }
+
+/** What a project of its own would pass to [writeClientReport]. */
+internal fun reportOn(app: SampleApp, output: Path, language: String, retestOf: Path? = null, screenReadings: Path? = null): Path =
+    writeClientReport("Shop", "1", language, output, severalThreads = true, screenReadings, retestOf) { SampleSubject(app, it) }
 
 internal const val CARD = "profile-card"
 internal val DEVICE = ScreenDevice("maker", "model", "15", 35, emulator = false, locale = "en-US")

@@ -6,7 +6,7 @@ import kotlin.io.path.Path
 /**
  * A report for an app whose code is not available: someone went through the steps and wrote down what the screen showed.
  *
- * Usage: --readings=folder --project=name --language=ar|en|both --output=folder
+ * Usage: --readings=folder --project=name --language=ar|en|both --output=folder [--retest-of=results.json]
  */
 fun main(args: Array<String>) = reportErrors {
     val options = args.associate { it.substringBefore('=') to it.substringAfter('=', "") }
@@ -24,13 +24,11 @@ fun main(args: Array<String>) = reportErrors {
     val all = observed +
         PLANNED_CASES.map { notRun(it, Layer.STATE, adapter, variant, REASON_NO_CODE) } +
         (PLANNED_SCREEN_CASES - seen.toSet()).map { notRun(it, Layer.SCREEN, adapter, variant, REASON_NOT_READ) }
-    val start = RunStart(variant)
+    val project = requireNotNull(options["--project"]) { "Name the project: --project=<name>" }
     val record = RunRecord(
-        start.runId, options.getValue("--project"), Build(app.version, variant), start.startedAt, start.timeZone, TEST_COMPUTER,
-        runs.map { it.first.device }.distinct(), adapter, all.map { it.observation }, all.flatMap { it.files }.map { it.first },
+        RunStart(variant).runId, project, Build(app.version, variant), startedAt = runs.minOf { it.first.recordedAt }, RunStart(variant).timeZone,
+        TEST_COMPUTER, runs.map { it.first.device }.distinct(), adapter, all.map { it.observation }, all.flatMap { it.files }.map { it.first },
+        retestOf = options["--retest-of"]?.takeIf { it.isNotEmpty() }?.let { earlier -> compareWith(readRecord(Path(earlier)), project, all.map { it.observation }) },
     )
-    val folder = ReportFolder(Path(options.getValue("--output")).resolve(record.runId))
-    folder.writeRecord(record, contentOf(all))
-    println("Record: ${folder.recordFile}")
-    folder.writeReports(languages).forEach { println("Report: $it") }
+    writeRun(record, all, Path(options.getValue("--output")), languages)
 }

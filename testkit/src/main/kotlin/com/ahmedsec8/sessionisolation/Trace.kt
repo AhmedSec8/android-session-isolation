@@ -93,7 +93,10 @@ public sealed interface TraceEvent {
     @SerialName("commit-rejected")
     public data class CommitRejected(val text: String, val markers: List<String>) : TraceEvent
 
-    /** An independent read of what the app exposes. [matchesTrace] is false if the recorder missed a write. */
+    /**
+     * An independent read of what the app exposes. [matchesTrace] is false if the recorder missed a write.
+     * [busy] is the number of coroutines that were still working. Those that wait for the backend do not count.
+     */
     @Serializable
     @SerialName("checkpoint")
     public data class Checkpoint(
@@ -102,12 +105,16 @@ public sealed interface TraceEvent {
         val matchesTrace: Boolean,
         val waiting: Boolean? = null,
         val error: Boolean? = null,
+        val busy: Int = 0,
     ) : TraceEvent
 
-    /** The app is left alone until the matching [WindowClosed], except for what [kind] says. */
+    /**
+     * The app is left alone until the matching [WindowClosed], except for what [kind] says.
+     * If it was still [busy] with something else, a change in the window may come from that.
+     */
     @Serializable
     @SerialName("window-opened")
-    public data class WindowOpened(val kind: WindowKind) : TraceEvent
+    public data class WindowOpened(val kind: WindowKind, val busy: Int = 0) : TraceEvent
 
     @Serializable
     @SerialName("window-closed")

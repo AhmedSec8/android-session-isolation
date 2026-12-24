@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
@@ -52,8 +53,8 @@ fun observeState(trace: Trace, adapter: String, subject: Subject): Observed {
 }
 
 /** Judges what a screen displayed. The pictures are looked for next to [readingsFile]. */
-fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject): Observed {
-    val prefix = "screen-${run.adapter}-${run.variant}-${run.attemptId}"
+fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject, adapter: String = run.adapter): Observed {
+    val prefix = "screen-$adapter-${subject.variant}-${run.attemptId}"
     val readings = readingsFile.readBytes()
     val files = buildList<Pair<Attachment, ByteArray?>> {
         add(Attachment(prefix, "attachments/$prefix.json", AttachmentKind.SCREEN_READINGS, ReportFolder.sha256(readings)) to readings)
@@ -69,16 +70,16 @@ fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject): Observe
             )
         }
     }
-    return Observed(judgeScreen(run, subject, files.map { it.first.id }), files)
+    return Observed(judgeScreen(run, adapter, subject, files.map { it.first.id }), files)
 }
 
-private fun judgeScreen(run: ScreenRun, subject: Subject, evidence: List<String>): Observation {
+private fun judgeScreen(run: ScreenRun, adapter: String, subject: Subject, evidence: List<String>): Observation {
     val judgement = ScreenJudge.judge(run)
     val differences = judgement.violations.sortedBy { it.kind }.distinctBy { it.kind }.map {
         Difference(it.reading, it.kind.name, it.ownerSession, it.activeSession, shownText(run.readings[it.reading - 1]))
     }
     return Observation(
-        run.caseId, run.attemptId, Layer.SCREEN, run.adapter, run.variant, subject.role, subject.expected, judgement.verdict,
+        run.caseId, run.attemptId, Layer.SCREEN, adapter, subject.variant, subject.role, subject.expected, judgement.verdict,
         reasonCode = differences.firstOrNull()?.kind ?: judgement.gaps.firstOrNull()?.name ?: REASON_OK,
         differences = differences,
         missing = judgement.gaps.map { it.name },
@@ -92,7 +93,7 @@ internal fun judgeAgain(observation: Observation, recording: String): Observatio
     val subject = Subject(observation.variant, observation.role, observation.expected)
     return when (observation.layer) {
         Layer.STATE -> observeState(RECORDING.decodeFromString(Trace.serializer(), recording), observation.adapter, subject).observation
-        Layer.SCREEN -> judgeScreen(RECORDING.decodeFromString(ScreenRun.serializer(), recording), subject, observation.evidence)
+        Layer.SCREEN -> judgeScreen(RECORDING.decodeFromString(ScreenRun.serializer(), recording), observation.adapter, subject, observation.evidence)
     }
 }
 
@@ -103,10 +104,22 @@ fun notRun(caseId: String, layer: Layer, adapter: String, variant: String, reaso
 
 /** Reads every `screen-*.json` below [folder]. */
 fun readScreenRuns(folder: Path): List<Pair<ScreenRun, Path>> {
+    require(folder.isDirectory()) { "There is no folder $folder" }
     val files = Files.walk(folder).use { paths ->
         paths.filter { it.name.startsWith("screen-") && it.name.endsWith(".json") }.sorted().toList()
     }
-    return files.map { Json.decodeFromString(ScreenRun.serializer(), it.readText()) to it }
+    return files.map { file ->
+        val run = try {
+            Json.decodeFromString(ScreenRun.serializer(), file.readText())
+        } catch (wrong: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "${file.name}: ${wrong.message?.lineSequence()?.first()}\nMoments: ${ScreenCheckpoint.entries.joinToString()}. " +
+                    "Cases: ${ScreenJudge.cases.joinToString()}. docs/METHOD.md has a complete example", wrong,
+            )
+        }
+        require(run.caseId in ScreenJudge.cases) { "${file.name}: ${run.caseId} cannot be judged from the screen, only ${ScreenJudge.cases.joinToString()}" }
+        run to file
+    }
 }
 
 /** One report is about one build on one device. Anything else would mix results that do not belong together. */

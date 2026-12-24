@@ -90,6 +90,7 @@ internal object ReportCheck {
         fun numbers(attribute: String) = parts.filter { it.hasAttribute(attribute) }.map { shown -> NUMBER.findAll(shown.textContent).map { it.value.toInt() }.toList() }
         if (parts.first { it.hasAttribute("data-chip") }.getAttribute("data-chip") != "${summary.verdict}") add("${summary.layer} has another verdict at the top")
         if (numbers("data-passed") != listOf(listOf(summary.passed, summary.planned.size))) add("wrong count for ${summary.layer}")
+        if (numbers("data-not-run") != (if (summary.notRun == 0) emptyList() else listOf(listOf(summary.notRun)))) add("wrong count of cases not run for ${summary.layer}")
         val further = if (summary.furtherChecks == 0) emptyList() else listOf(listOf(summary.furtherPassed, summary.furtherChecks))
         if (numbers("data-further") != further) add("wrong count of further checks for ${summary.layer}")
         val (yes, no) = YES_AND_NO.getValue(language)
@@ -111,7 +112,7 @@ internal object ReportCheck {
         val involved = observation.differences.flatMap {
             when (ViolationKind.valueOf(it.kind)) {
                 ViolationKind.OTHER_USERS_DATA, ViolationKind.OWN_OLDER_DATA -> listOf(it.ownerSession, it.activeSession)
-                ViolationKind.DATA_AFTER_SIGN_OUT -> listOf(it.ownerSession)
+                ViolationKind.DATA_AFTER_SIGN_OUT, ViolationKind.OLD_ERROR -> listOf(it.ownerSession)
                 else -> emptyList()
             }
         }

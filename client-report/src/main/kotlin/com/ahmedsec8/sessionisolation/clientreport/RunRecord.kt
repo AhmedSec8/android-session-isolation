@@ -49,7 +49,7 @@ data class RunRecord(
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 
     companion object {
-        const val CONTRACT_VERSION = "2"
+        const val CONTRACT_VERSION = "3"
         const val SCHEMA_VERSION = 1
         private val JSON = Json { prettyPrint = true }
 

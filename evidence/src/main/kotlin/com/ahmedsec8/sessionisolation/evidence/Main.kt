@@ -52,6 +52,7 @@ private fun summary(report: IsolationReport): String = buildString {
     }
     val wrong = report.checks.filterNot { it.asExpected }
     appendLine()
+    appendLine("The version before the fix is meant to fail: that is how the test shows that it can.")
     appendLine("Controls: ${controls.size} runs of deliberately bad, correct and hidden variants")
     appendLine("Verdicts as predicted: ${report.checks.size - wrong.size} of ${report.checks.size}")
     for (check in wrong) {

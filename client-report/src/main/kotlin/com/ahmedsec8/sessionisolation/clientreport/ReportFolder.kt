@@ -22,10 +22,10 @@ class ReportFolder(val path: Path) {
 
     /** @param attachments the content by id. What is missing here is recorded as missing. */
     fun writeRecord(record: RunRecord, attachments: Map<String, ByteArray>) {
+        record.attachments.forEach { file -> attachments[file.id]?.let { SecretScan.requireClean(file, it) } }
         path.createDirectories()
         for (file in record.attachments) {
             val content = attachments[file.id] ?: continue
-            SecretScan.requireClean(file, content)
             path.resolve(file.path).apply { parent.createDirectories() }.writeBytes(content)
         }
         recordFile.writeText(record.withoutProofFrom(record.attachments.map { it.id }.toSet() - attachments.keys).toJson())
@@ -109,7 +109,8 @@ internal object SecretScan {
     private val PATTERNS = mapOf(
         "a bearer token" to Regex("(?i)bearer\\s+[a-z0-9._~+/-]{8,}"),
         "a JSON web token" to Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"),
-        "an e-mail address" to Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\\.[A-Za-z]{2,}"),
+        // The names that are reserved for examples cannot belong to anybody.
+        "an e-mail address" to Regex("(?i)[a-z0-9._%+-]+@(?!example\\.(com|org|net)\\b)([a-z0-9-]+\\.)+[a-z]{2,}"),
         "a password field" to Regex("(?i)\"(password|passwd|secret|authorization|cookie)\"\\s*:"),
     )
 
@@ -117,6 +118,8 @@ internal object SecretScan {
         if (file.kind == AttachmentKind.SCREENSHOT) return // Pictures are cropped where they are taken.
         val text = content.decodeToString()
         val found = PATTERNS.filterValues { it.containsMatchIn(text) }.keys
-        require(found.isEmpty()) { "${file.path} contains ${found.joinToString()} and is not added to the report" }
+        require(found.isEmpty()) { 
+            "${file.path} contains ${found.joinToString()}, so no report is written. Use invented accounts, for example someone@example.com"
+        }
     }
 }

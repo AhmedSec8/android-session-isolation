@@ -96,10 +96,17 @@ The technical report shows the verdict for each of the 336 runs. Three of the sc
 
 ## Use it on your own app
 
-The kit is not on Maven Central. Run `./gradlew :testkit:publishToMavenLocal`, add `mavenLocal()` to your repositories and this to your module. Your project needs Kotlin 2.3 or newer.
+The kit is not on Maven Central. Run `./gradlew publishToMavenLocal`, add `mavenLocal()` to your repositories and this to your module:
 
 ```kotlin
-testImplementation("com.ahmedsec8.sessionisolation:session-isolation-testkit:0.2.0")
+testImplementation("com.ahmedsec8.sessionisolation:session-isolation-client-report:0.3.0") // brings the kit with it
+testImplementation("junit:junit:4.13.2")
+```
+
+Your project needs Kotlin 2.3 or newer. The Android Gradle plugin 9 brings an older one unless you say otherwise in the root `build.gradle.kts`:
+
+```kotlin
+buildscript { dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0") } }
 ```
 
 Your state holder must accept its `MutableStateFlow`, its `CoroutineScope` and its data source from outside. Then write a small adapter that only forwards calls:
@@ -122,8 +129,8 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
 fun inboxIsIsolated() {
     for (scenario in Scenario.entries.filter { !it.needsTwoThreads }) {
         for (attempt in 1..scenario.attempts) {
-            val trace = SessionIsolationCheck { InboxSubject(it) }.run(scenario, attempt = attempt)
-            assertEquals("$scenario", Verdict.PASS, Judge.judge(trace).verdict)
+            val judgement = Judge.judge(SessionIsolationCheck { InboxSubject(it) }.run(scenario, attempt = attempt))
+            assertEquals("$scenario: ${judgement.violations.ifEmpty { judgement.gaps }}", Verdict.PASS, judgement.verdict)
         }
     }
 }
@@ -134,6 +141,22 @@ Run all 13 scenarios if any session change or state write can happen off the mai
 A complete, tested version is in [`ViewModelIsolationTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt). It runs as a local JVM test, not on a device. [`MessageListSubject`](evidence/src/main/kotlin/com/ahmedsec8/sessionisolation/evidence/MessageListSubject.kt) wires the same judge to a list of messages, where an old entry can hide below correct ones.
 
 ## A report for the client, in the client's language
+
+From a test in your project, for your app:
+
+```kotlin
+@Test
+fun reportForTheClient() {
+    writeClientReport(
+        project = "Shop", version = "1.4.0",
+        language = "ar", // what the client asked for: ar, en or both
+        output = Path("build/client-reports"),
+        severalThreads = false,
+    ) { InboxSubject(it) }
+}
+```
+
+To see one first, run it on the demo app of this repository:
 
 ```sh
 ./gradlew clientReport -Planguage=ar            # or en, or both; needs only a JDK
@@ -146,26 +169,27 @@ A complete, tested version is in [`ViewModelIsolationTest`](demo-app/src/test/ko
 
 Both pictures show the top of a report on the demo build with the deliberate defect.
 
-The client chooses the language. Without a choice the task stops and asks; it never looks at the computer, the browser or the tested app. Each run gets its own folder in `build/client-reports/` with `results.json`, the attachments and one page per chosen language. The pages work offline and print to A4.
+The client chooses the language. Without a choice nothing runs; the kit never looks at the computer, the browser or the tested app for an answer. Each run gets its own folder with `results.json`, the attachments and one page per chosen language. The pages work offline and print to A4.
 
 - **One record, any language.** `./gradlew renderReport -Precord=<results.json> -Planguage=en` writes another language later without running the app again.
 - **Checked twice.** Before a page is written, every attached recording is judged again; a verdict that its own recording contradicts is refused. Afterwards the page is read back and compared with the record: results, sessions, values, counts, evidence, the four verdict words, and whether the first sentence says yes, no or neither. A missing translation or a mismatch stops the report, and the results are kept. Whether the sentences are good is not something a program can check.
 - **The worst result comes first.** A leak found outside the planned cases still turns the answer at the top into a failure.
 - **State and screen are separate answers.** A value in memory is never reported as seen on the screen.
-- **Retests.** `-PretestOf=<results.json>` compares case by case with an earlier run of the same project made under the same rules. `-Psubject=vulnerable` runs the broken demo build, to try this out.
-- **No source code?** `./gradlew screenReport -Preadings=<folder> -PprojectName=<name> -Planguage=ar` makes a report from screen readings alone. The state layer is then reported as not run. The format is the one [`ScreenEvidence`](demo-app/src/sharedTest/kotlin/com/ahmedsec8/sessiondemo/app/ScreenEvidence.kt) writes, and it can be written by hand.
+- **Retests.** `-PretestOf=<results.json>`, or `retestOf` in the call, compares case by case with an earlier run of the same project made under the same rules. To try it, make the first run with `-Psubject=vulnerable`, the broken demo build.
+- **No source code?** `./gradlew screenReport -Preadings=<folder> -PprojectName=<name> -Planguage=ar` makes a report from screen readings alone. The state layer is then reported as not run. [docs/METHOD.md](docs/METHOD.md#the-screen) shows a readings file that you can write by hand; [`ScreenEvidence`](demo-app/src/sharedTest/kotlin/com/ahmedsec8/sessiondemo/app/ScreenEvidence.kt) writes them from a UI test.
 
-The planned cases A01 to A08 are defined in [docs/METHOD.md](docs/METHOD.md).
+Paths on the command line are relative to the project folder. The planned cases A01 to A08 are defined in [docs/METHOD.md](docs/METHOD.md).
 
 ## What it does not tell you
 
-- The state checks are white-box tests. For an app without its source, only the screen can be judged; see below.
+- The state checks are white-box tests. For an app without its source, only the screen can be judged, as described above.
 - It covers one `StateFlow` per run. Databases, files, WebViews, notifications and the server's own session handling are not covered.
 - It recognises complete markers and user names in the text your adapter renders. A shortened preview or an unread count derived from old data is noticed in the one-thread scenarios, because the text changes while nothing else happens. In the three two-thread scenarios it is not. A field left out is never noticed.
 - A text that changes by itself, such as a clock, makes the one-thread scenarios `INCONCLUSIVE` at best. Leave it out of what the adapter renders.
 - "Switch during the write" interrupts the first write that carries an old answer. If the app writes several, for example from parallel requests, the later ones are not raced.
 - Coroutines started at launch or at sign-in are trusted to be collectors. If one of them acts on old data after more than 30 seconds of virtual time, it goes unnoticed. The limit is a parameter. Lower it, for example to `SessionIsolationCheck(settleBudget = 2.seconds) { … }`, if your app puts its own time limit on requests: a request that timed out before the old response came proves nothing and is reported that way.
-- Work on a dispatcher that is not injected runs in real time and gives unreliable verdicts, usually `INCONCLUSIVE`. Inject the test dispatcher.
+- Work on a real dispatcher such as `Dispatchers.IO` gets up to a second of real time at each step. If it takes longer, the scenario ends `INCONCLUSIVE`. An injected test dispatcher is faster and exact.
+- An app whose only protection is to cancel its requests at sign-out fails, because by default the fake backend answers cancelled requests too, as callback bridges do. If your client really drops them, run with `DeliveryMode.HONOURS_CANCELLATION`. What never arrived cannot be tested, so most scenarios then end `INCONCLUSIVE`, even if the app is correct.
 - Some correct designs cannot reach `PASS`: requests made from a polling loop or a long-lived collector. An app that shows errors somewhere else, for example in a snackbar, or has no loading indicator, ends `INCONCLUSIVE` in `SINGLE_SESSION`. Timers that start with a user action, such as an automatic sign-out, have to be switched off for the test. Two-thread scenarios also stay `INCONCLUSIVE` if sign-out finishes asynchronously or sign-in starts a collector.
 - An app that blocks the calling thread forever will block the test. Set a JUnit timeout.
 - A `PASS` covers the interleavings that ran, not every possible one.

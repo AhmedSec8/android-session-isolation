@@ -32,11 +32,11 @@ The driver answers every follow-up request too, so an app that needs several ans
 
 Except in A07 and A08, a session loads once more at the end. This brings out anything the old response left in a cache or in the credentials. A03 does not depend on it: its verdict needs no new sign-in, but a leak that the later sign-in brings out still counts.
 
-In the one-thread scenarios no virtual time passes while an old response arrives, so none of the app's timers can fire. If what the adapter renders changes in that moment, the old response changed it, even if no old data can be recognised. After that the app is left alone, five minutes of virtual time by default. A change then has no known cause: it may be a clock or a late effect of the old response, so the scenario ends `INCONCLUSIVE`.
+In the one-thread scenarios no virtual time passes while an old response arrives, so none of the app's timers can fire. If what the adapter renders changes in that moment, and the app had nothing else to do, the old response changed it, even if no old data can be recognised. After that the app is left alone, five minutes of virtual time by default. A change then has no known cause: it may be a clock or a late effect of the old response, so the scenario ends `INCONCLUSIVE`.
 
 In A08 the backend fails every request until the app stops trying, however long it waits between attempts. Only then does the app owe its user an error.
 
-After each step the app gets 30 seconds of virtual time to react, and the exposed state is read independently of the recorder.
+After each step the app gets 30 seconds of virtual time to react, and the exposed state is read independently of the recorder. Work on a real dispatcher such as `Dispatchers.IO` gets up to a second of real time as well. If it still has not ended, or the app is busy with anything else when an old response arrives, a change in that moment is not blamed on the response: the scenario ends `INCONCLUSIVE`, unless data of the wrong session was recognised.
 
 In the two-thread scenarios a correct app may hold a lock that keeps the two sides apart. The driver accepts that only when the JVM reports one thread as waiting for a lock owned by the other. A thread that is merely slow does not count. Without a lock, sign-out resumes only when the coroutines that handle the response have ended.
 
@@ -73,6 +73,31 @@ Every request must have been answered and its outermost coroutine must have ende
 ## The screen
 
 [`ScreenJudge`](../testkit/src/main/kotlin/com/ahmedsec8/sessionisolation/ScreenJudge.kt) judges what was visible at named moments: before and after sign-out, when the next user waits or sees their data, and after the old response. It knows who signed in from the commands that were given, not from the screen. It says nothing about where a value came from, and a value that appeared and vanished between two readings is not in it. Missing moments, the wrong person signed in at one of them, or a next user whose own data was never seen make it `INCONCLUSIVE`, no readings at all `NOT_RUN`.
+
+A file of readings describes one case. Its name starts with `screen-` and ends with `.json`. This one is complete:
+
+```json
+{
+  "case_id": "A03",
+  "attempt_id": "A03-1",
+  "adapter": "account-screen",
+  "variant": "release",
+  "app": { "id": "com.example.shop", "version": "1.4.0", "build": "release" },
+  "device": { "manufacturer": "samsung", "model": "SM-S928B", "android": "15", "sdk": 35, "emulator": false, "locale": "en-US" },
+  "recorded_at": "2026-12-24T18:30:00+03:00",
+  "sessions": [{ "id": "A1", "user": "Test user A", "markers": ["Order 1001"] }],
+  "readings": [
+    { "checkpoint": "BEFORE_SIGN_OUT", "active_session": "A1", "shown": { "name": "Test user A", "order": "Order 1001" } },
+    { "checkpoint": "AFTER_SIGN_OUT", "active_session": null, "shown": { "title": "Sign in" } },
+    { "checkpoint": "AFTER_OLD_RESPONSE", "active_session": null, "shown": { "title": "Sign in" } }
+  ],
+  "completed": true
+}
+```
+
+- `markers` are texts that only this session may show. `shown` holds what was visible, under names of your choice.
+- A reading can name a picture in the same folder: `"screenshot": "after-sign-out.png"`.
+- A01 needs the moments `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_SHOWN`, `AFTER_OLD_RESPONSE`. A04 needs `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_WAITING`, `AFTER_OLD_RESPONSE`, `NEXT_USER_SHOWN`. Both need a second session, `B1`, with another user.
 
 The UI test covers A01, A03 and A04 on both builds. Each reading is stored with a picture of the same moment. The system bars are cut off before the picture is saved, because on a real phone they can show notifications of its owner.
 

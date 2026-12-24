@@ -79,7 +79,7 @@ internal class HtmlReport(private val report: IsolationReport) {
     }
 
     private fun problem(violation: Violation): String = when (violation.kind) {
-        ViolationKind.OTHER_USERS_DATA, ViolationKind.OWN_OLDER_DATA, ViolationKind.DATA_AFTER_SIGN_OUT ->
+        ViolationKind.OTHER_USERS_DATA, ViolationKind.OWN_OLDER_DATA, ViolationKind.DATA_AFTER_SIGN_OUT, ViolationKind.OLD_ERROR ->
             "${violation.marker} belongs to session ${violation.ownerSession}, but ${activeText(violation.activeSession)}."
         ViolationKind.STATE_DISTURBED -> "an old response changed the state."
         ViolationKind.CURRENT_DATA_REJECTED -> "the current session’s own response arrived and was not shown."

@@ -4,6 +4,7 @@ import com.ahmedsec8.sessionisolation.EvidenceGap
 import com.ahmedsec8.sessionisolation.Scenario
 import com.ahmedsec8.sessionisolation.ScreenCheckpoint
 import com.ahmedsec8.sessionisolation.ScreenGap
+import com.ahmedsec8.sessionisolation.ScreenJudge
 import com.ahmedsec8.sessionisolation.Verdict
 import com.ahmedsec8.sessionisolation.ViolationKind
 import org.junit.Assert.assertEquals
@@ -15,6 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.util.Locale
+import kotlin.io.path.Path
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -159,7 +161,9 @@ class ClientReportTest {
             SampleApp.COUNTS_OLD_ANSWERS to ("STATE_DISTURBED" to
                 "A response from an ended session still changed the app state. No old data could be recognised in it."),
             SampleApp.KEEPS_ERRORS to ("FAIL_FUNCTION" to
-                "Nothing from an ended session was seen, but the app did not handle its current data as agreed."),
+                "Nothing from an ended session was seen, but the app did not handle its current data as expected."),
+            SampleApp.UNGUARDED_ERRORS to ("OLD_ERROR" to
+                "An error from an ended session entered the app state later. No private data was seen to move with it."),
         )
         for ((app, answer) in expected) {
             val results = stateResults(app) + unreadScreens()
@@ -361,9 +365,10 @@ class ClientReportTest {
     @Test
     fun `an attachment with something that looks real is refused`() {
         val file = Attachment("x", "attachments/x.json", AttachmentKind.SCREEN_READINGS, null)
-        for (content in listOf("mail me at someone@example.com", "Authorization: Bearer abcdefgh12345678", "{\"password\": \"x\"}")) {
+        for (content in listOf("mail me at someone@company.co.uk", "Authorization: Bearer abcdefgh12345678", "{\"password\": \"x\"}")) {
             assertThrows(IllegalArgumentException::class.java) { SecretScan.requireClean(file, content.encodeToByteArray()) }
         }
+        SecretScan.requireClean(file, "signed in as someone@example.com".encodeToByteArray())
         SecretScan.requireClean(file, "user-b [syn:s1:r2] synthetic failure".encodeToByteArray())
     }
 
@@ -414,6 +419,55 @@ class ClientReportTest {
         for (caseId in PLANNED_CASES) assertTrue(caseId, "data-key=\"$caseId/" in page)
         assertTrue("data-passed=\"0\" data-planned=\"8\"" in page)
         assertFalse("a report without the app’s code cannot vouch for the accounts", "All accounts and data are invented" in page)
+    }
+
+    // --- Reports on somebody's own app -------------------------------------------------------------------------------
+
+    @Test
+    fun `any app can have a report, in the language it was ordered in`() {
+        val output = temporary.newFolder().toPath()
+        assertThrows("nobody chose a language", IllegalArgumentException::class.java) { reportOn(SampleApp.CORRECT, output, "") }
+        assertEquals("nothing is run or written before that", 0, output.toFile().list()!!.size)
+
+        val before = reportOn(SampleApp.UNGUARDED, output.resolve("before"), "ar")
+        assertEquals(listOf("report.ar.html"), before.toFile().list()!!.filter { it.endsWith(".html") })
+        assertTrue(before.resolve("report.ar.html").readText().answer(Layer.STATE).startsWith("نعم."))
+
+        val readings = temporary.newFolder().toPath().also { screenResults(it) }
+        val after = reportOn(SampleApp.CORRECT, output.resolve("after"), "both", before.resolve("results.json"), readings)
+        val page = after.resolve("report.en.html").readText()
+        assertTrue(page.answer(Layer.STATE).startsWith("No.") && page.answer(Layer.SCREEN).startsWith("No."))
+        assertTrue("<td>Fixed</td>" in page && "Shop" in page.substringBefore("<h1>") && "built from the source code" in page)
+        assertFalse("nothing about the demo app of this project", "demonstration" in page || "gradlew" in page || "Message list" in page)
+        assertThrows("another project", IllegalArgumentException::class.java) {
+            compareWith(readRecord(before.resolve("results.json")), "Other", emptyList())
+        }
+    }
+
+    @Test
+    fun `a file that is not there is named, and so is what a readings file may contain`() {
+        val folder = temporary.newFolder().toPath()
+        val missing = assertThrows(IllegalArgumentException::class.java) { readRecord(folder.resolve("nope.json")) }
+        assertTrue("nope.json" in missing.message!!)
+        assertThrows(IllegalArgumentException::class.java) { readScreenRuns(folder.resolve("nowhere")) }
+        screenResults(folder)
+        val file = folder.resolve("screen-A01.json")
+        val good = file.readText()
+        for ((from, to) in listOf("BEFORE_SIGN_OUT" to "before sign-out", "\"A01\"" to "\"A02\"", "\"sessions\"" to "\"people\"")) {
+            file.writeText(good.replace(from, to))
+            val refused = assertThrows(from, IllegalArgumentException::class.java) { readScreenRuns(folder) }
+            assertTrue(refused.message, "screen-A01.json" in refused.message!! && "A01, A03, A04" in refused.message!!)
+        }
+    }
+
+    @Test
+    fun `the example in the documentation is a complete file of readings`() {
+        val example = generateSequence(Path("").toAbsolutePath()) { it.parent }.map { it.resolve("docs/METHOD.md") }.first { it.exists() }
+            .readText().substringAfter("```json\n").substringBefore("```")
+        val folder = temporary.newFolder().toPath()
+        folder.resolve("screen-A03.json").writeText(example)
+        val (run, _) = readScreenRuns(folder).single()
+        assertEquals(Verdict.PASS, ScreenJudge.judge(run).verdict)
     }
 
     @Test

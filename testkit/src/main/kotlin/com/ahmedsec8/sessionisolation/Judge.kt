@@ -31,17 +31,20 @@ public enum class Verdict {
     NOT_RUN,
 }
 
-/** What went wrong, the gravest first. The first three are about whose data was exposed, the rest about how the app behaved. */
+/** What went wrong, the gravest first. The first four are about what an ended session left behind, the rest about how the app behaved. */
 @Serializable
 public enum class ViolationKind {
-    /** Another user's response, error or name while someone else was signed in. */
+    /** Another user's response or name while someone else was signed in. */
     OTHER_USERS_DATA,
 
     /** Data or a name of an ended session while nobody was signed in. */
     DATA_AFTER_SIGN_OUT,
 
-    /** An earlier session's response or error, shown to the same user. Outdated, but not a disclosure to someone else. */
+    /** An earlier session's response, shown to the same user. Outdated, but not a disclosure to someone else. */
     OWN_OLDER_DATA,
+
+    /** The error of a request that an ended session had made. */
+    OLD_ERROR,
 
     /** A response of an ended session changed the state, although no old marker could be recognised in it. */
     STATE_DISTURBED,
@@ -182,7 +185,8 @@ private class Reading(private val trace: Trace) {
             validUpdateShown = if (Proof.VALID_UPDATE in proofs) validUpdateShown() else null,
             recoveryShown = if (Proof.RECOVERY in proofs) recoveryShown() else null,
         )
-        val gaps = gaps(evidence)
+        // A leak that went on after the arrival is why the state did not stand still. That is no second problem.
+        val gaps = gaps(evidence) - if (exposures.isEmpty()) emptySet() else setOf(EvidenceGap.STATE_NOT_QUIET)
         val verdict = when {
             violations.isNotEmpty() -> Verdict.FAIL
             gaps.isEmpty() -> Verdict.PASS
@@ -206,6 +210,7 @@ private class Reading(private val trace: Trace) {
                 val owners = ownersOf[marker] ?: continue // reported as TRACE_INCOMPLETE
                 if (active in owners) continue
                 val kind = when {
+                    marker in failureOwner -> ViolationKind.OLD_ERROR
                     active == null -> ViolationKind.DATA_AFTER_SIGN_OUT
                     userOf[owners.max()] == userOf[active] -> ViolationKind.OWN_OLDER_DATA
                     else -> ViolationKind.OTHER_USERS_DATA
@@ -215,8 +220,8 @@ private class Reading(private val trace: Trace) {
         }
     }
 
-    /** Changes at the very moment an old response arrived. Nothing else can have caused them. */
-    private fun disturbances(): List<Violation> = changesDuring(WindowKind.OLD_RESPONSE)
+    /** Changes at the very moment an old response arrived, while the app had nothing else to do. */
+    private fun disturbances(): List<Violation> = changesDuring(WindowKind.OLD_RESPONSE) { it.busy == 0 }
         .map { (seq, event) -> Violation(seq, "", null, activeAt(seq), event.text, ViolationKind.STATE_DISTURBED) }
 
     /**
@@ -231,8 +236,8 @@ private class Reading(private val trace: Trace) {
     private fun freshDataRejected(): Violation? {
         if (Proof.FRESH_DATA !in proofs || last == null || freshDataShown != null) return null
         if (changesDuring(WindowKind.IDLE).isNotEmpty()) return null // Something else went on, an automatic sign-out perhaps.
-        if (awaitedAnswerShown() == false) return readAfterAwaitedAnswer()?.let(::rejected)
-        return finalRead()?.takeIf { firstAnswerOfLastSession() != null }?.let(::rejected)
+        if (awaitedAnswerShown() == false) return readAfterAwaitedAnswer()?.let(::rejectedAt)
+        return finalRead()?.takeIf { firstAnswerOfLastSession() != null }?.let(::rejectedAt)
     }
 
     private fun firstAnswerOfLastSession() = deliveries.firstOrNull {
@@ -252,10 +257,11 @@ private class Reading(private val trace: Trace) {
     private fun validUpdateRejected(): Violation? {
         if (Proof.VALID_UPDATE !in proofs || signOut == null || validUpdateShown() != null) return null
         val delivered = updatesBeforeSignOut().lastOrNull() ?: return null
-        return checkpoints.firstOrNull { it.seq in delivered.seq..signOut }?.let(::rejected)
+        return checkpoints.firstOrNull { it.seq in delivered.seq..signOut }?.let(::rejectedAt)
     }
 
-    private fun rejected(read: At<Checkpoint>) = Violation(
+    /** Null if the app was still working when it was read: the answer may have been shown a moment later. */
+    private fun rejectedAt(read: At<Checkpoint>): Violation? = if (read.event.busy > 0) null else Violation(
         read.seq, "", activeAt(read.seq), activeAt(read.seq), read.event.text, ViolationKind.CURRENT_DATA_REJECTED,
     )
 
@@ -266,7 +272,7 @@ private class Reading(private val trace: Trace) {
             Violation(read.seq, marker, first, first, read.event.text, kind)
         return buildList {
             if (run.errorShown == false) add(problem(run.afterError, ViolationKind.ERROR_NOT_SHOWN))
-            if (run.retryMarkers.none { it in run.final.event.markers }) add(rejected(run.final))
+            if (run.retryMarkers.none { it in run.final.event.markers }) rejectedAt(run.final)?.let(::add)
             val oldError = run.final.event.markers.firstOrNull { it in failureOwner }
             if (oldError != null || run.final.event.error == true) add(problem(run.final, ViolationKind.ERROR_NOT_CLEARED, oldError.orEmpty()))
             listOf(run.afterError, run.final).filter { it.event.waiting == true }
@@ -400,7 +406,8 @@ private class Reading(private val trace: Trace) {
     /** Whether the state stood still after the old responses, so that no late effect of theirs can have been missed. */
     private fun stateWasQuiet(): Boolean {
         val arrival = windows(WindowKind.OLD_RESPONSE).lastOrNull() ?: return false
-        return windows(WindowKind.IDLE).any { it.first > arrival.last } && changesDuring(WindowKind.IDLE).isEmpty()
+        return windows(WindowKind.IDLE).any { it.first > arrival.last } && changesDuring(WindowKind.IDLE).isEmpty() &&
+            changesDuring(WindowKind.OLD_RESPONSE) { it.busy > 0 }.isEmpty()
     }
 
     private fun allWorkFinished(lateResponseHandled: Int?): Boolean {
@@ -440,12 +447,11 @@ private class Reading(private val trace: Trace) {
     }
 
     /** Only windows that were closed: what happened in a recording that broke off is not known. */
-    private fun windows(kind: WindowKind): List<IntRange> = eventsOf<WindowOpened>().filter { it.event.kind == kind }.mapNotNull { opened ->
-        eventsOf<WindowClosed>().firstOrNull { it.event.kind == kind && it.seq > opened.seq }?.let { opened.seq..it.seq }
-    }
+    private fun windows(kind: WindowKind, which: (WindowOpened) -> Boolean = { true }): List<IntRange> = eventsOf<WindowOpened>()
+        .filter { it.event.kind == kind && which(it.event) }.mapNotNull { opened -> eventsOf<WindowClosed>().firstOrNull { it.event.kind == kind && it.seq > opened.seq }?.let { opened.seq..it.seq } }
 
-    private fun changesDuring(kind: WindowKind): List<At<StateCommitted>> {
-        val windows = windows(kind)
+    private fun changesDuring(kind: WindowKind, which: (WindowOpened) -> Boolean = { true }): List<At<StateCommitted>> {
+        val windows = windows(kind, which)
         return eventsOf<StateCommitted>().filter { write -> write.event.changed && windows.any { write.seq in it } }
     }
 

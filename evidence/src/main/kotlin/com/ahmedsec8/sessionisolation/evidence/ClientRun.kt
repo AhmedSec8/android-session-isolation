@@ -10,12 +10,10 @@ import com.ahmedsec8.sessionisolation.Verdict
 import com.ahmedsec8.sessionisolation.clientreport.Build
 import com.ahmedsec8.sessionisolation.clientreport.Language
 import com.ahmedsec8.sessionisolation.clientreport.Layer
-import com.ahmedsec8.sessionisolation.clientreport.LayerSummary
 import com.ahmedsec8.sessionisolation.clientreport.Observed
 import com.ahmedsec8.sessionisolation.clientreport.PLANNED_SCREEN_CASES
 import com.ahmedsec8.sessionisolation.clientreport.REASON_NOT_READ
 import com.ahmedsec8.sessionisolation.clientreport.REASON_NO_DEVICE
-import com.ahmedsec8.sessionisolation.clientreport.ReportFolder
 import com.ahmedsec8.sessionisolation.clientreport.Role
 import com.ahmedsec8.sessionisolation.clientreport.RunRecord
 import com.ahmedsec8.sessionisolation.clientreport.RunStart
@@ -23,15 +21,15 @@ import com.ahmedsec8.sessionisolation.clientreport.Subject
 import com.ahmedsec8.sessionisolation.clientreport.TEST_COMPUTER
 import com.ahmedsec8.sessionisolation.clientreport.ToolChecks
 import com.ahmedsec8.sessionisolation.clientreport.compareWith
-import com.ahmedsec8.sessionisolation.clientreport.contentOf
 import com.ahmedsec8.sessionisolation.clientreport.notRun
 import com.ahmedsec8.sessionisolation.clientreport.observeScreen
 import com.ahmedsec8.sessionisolation.clientreport.observeState
+import com.ahmedsec8.sessionisolation.clientreport.readRecord
 import com.ahmedsec8.sessionisolation.clientreport.readScreenRuns
 import com.ahmedsec8.sessionisolation.clientreport.reportErrors
 import com.ahmedsec8.sessionisolation.clientreport.requireOneBuildOnOneDevice
+import com.ahmedsec8.sessionisolation.clientreport.writeRun
 import kotlin.io.path.Path
-import kotlin.io.path.readText
 
 private const val PROJECT = "android-session-isolation"
 private const val CARD = "profile-card"
@@ -99,18 +97,8 @@ fun main(args: Array<String>) = reportErrors {
         observations = observations,
         attachments = observed.flatMap { it.files }.map { it.first },
         toolChecks = ToolChecks(predictions.size, predictions.count { it.asExpected }),
-        retestOf = option("--retest-of")?.let { compareWith(RunRecord.parse(Path(it).readText()), PROJECT, observations) },
+        retestOf = option("--retest-of")?.let { compareWith(readRecord(Path(it)), PROJECT, observations) },
         repeatCommand = "./gradlew clientReport" + if (product == DemoBuild.FIXED) "" else " -Psubject=${product.variant}",
     )
-    val folder = ReportFolder(Path(option("--output") ?: "build/client-reports").resolve(record.runId))
-    folder.writeRecord(record, contentOf(observed))
-    println("Record: ${folder.recordFile}")
-    val reports = folder.writeReports(languages)
-
-    for (layer in Layer.entries) {
-        val summary = LayerSummary(folder.supportedRecord(), layer)
-        val further = if (summary.furtherChecks == 0) "" else ", ${summary.furtherPassed} of ${summary.furtherChecks} further checks passed"
-        println("$layer: ${summary.verdict}, ${summary.passed} of ${summary.planned.size} planned cases passed$further")
-    }
-    reports.forEach { println("Report: $it") }
+    writeRun(record, observed, Path(option("--output") ?: "build/client-reports"), languages)
 }

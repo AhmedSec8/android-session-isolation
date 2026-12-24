@@ -1,5 +1,6 @@
 package com.ahmedsec8.sessionisolation.clientreport
 
+import com.ahmedsec8.sessionisolation.Scenario
 import com.ahmedsec8.sessionisolation.ScreenDevice
 import com.ahmedsec8.sessionisolation.Verdict
 import java.util.Locale
@@ -76,12 +77,15 @@ internal class ReportPage(
     private fun StringBuilder.header() {
         append("<header>")
         otherLanguage?.let { append("<p class=\"other\"><a href=\"${it.fileName}\">${t("other_language")}</a></p>") }
+        append("<p class=\"dim\">${isolated(record.project)} ${isolated(record.build.version)}${t("comma")} ${isolated(record.startedAt.take(10))}</p>")
         append("<h1>${t("h1")}</h1><div class=\"answers\">")
         for (summary in listOf(state, screen)) {
             append("<section class=\"answer\" data-answer=\"${summary.layer}\"><h2>${t("layer.${summary.layer}")} ${chip(summary.verdict)}</h2>")
+            append("<p class=\"dim\">${t("layer.${summary.layer}.help")}</p>")
             append("<p class=\"lead\">${t("answer.${summary.layer}.${summary.answer}")}</p>")
             append("<p data-passed=\"${summary.passed}\" data-planned=\"${summary.planned.size}\">")
             append("${t("count", isolated(summary.passed), isolated(summary.planned.size))}</p>")
+            if (summary.notRun > 0) append("<p class=\"dim\" data-not-run=\"${summary.notRun}\">${t("count.not_run", isolated(summary.notRun))}</p>")
             if (summary.furtherChecks > 0) {
                 append("<p class=\"dim\" data-further-passed=\"${summary.furtherPassed}\" data-further=\"${summary.furtherChecks}\">")
                 append("${t("count.further", isolated(summary.furtherPassed), isolated(summary.furtherChecks))}</p>")
@@ -112,7 +116,9 @@ internal class ReportPage(
             ?: planned.firstOrNull() ?: return
         append("<section><h2>${t("timeline.heading")}</h2><h3>${timelineTitle(subject)}</h3><p>${t("timeline.help")}</p>")
         own.filter { it.caseId == subject.caseId && it.attemptId == subject.attemptId && it.adapter == subject.adapter }.forEach { timeline(it) }
-        append("<p class=\"dim\">${t("session.help")}</p></section>")
+        append("<p class=\"dim\">${t("session.help")}")
+        if (!screenOnly) append(" ${t("values.help", isolated("[syn:s1:r2]"), isolated("user-a"), isolated("user-b"))}")
+        append("</p></section>")
     }
 
     private fun timelineTitle(subject: Observation): Html {
@@ -181,7 +187,7 @@ internal class ReportPage(
         }
         append(" ${chip(observation.verdict)}</h4><dl class=\"facts\">")
         fact("case.observed", Html("<span data-observed=\"\">${observed(observation)}</span>"))
-        if (observation.verdict == Verdict.FAIL) failure(observation) else fact("case.recommendation", t("recommendation.${observation.verdict}"))
+        if (observation.verdict == Verdict.FAIL) failure(observation) else fact("case.recommendation", t(if (observation.reasonCode == REASON_NO_CODE) "recommendation.NO_CODE" else "recommendation.${observation.verdict}"))
         fact("case.evidence", evidence(observation))
         append("</dl></section>")
     }
@@ -261,7 +267,8 @@ internal class ReportPage(
     private fun StringBuilder.additional() {
         val extra = record.observations.filter { it.role == Role.ADDITIONAL }
         if (extra.isEmpty()) return
-        append("<section><h2>${t("additional.heading")}</h2><p>${t("additional.intro")}</p>")
+        val twoThreads = if (Scenario.entries.any { it.needsTwoThreads && it.name in extra.map { check -> check.caseId } }) " ${t("additional.two_threads")}" else ""
+        append("<section><h2>${t("additional.heading")}</h2><p>${t("additional.intro")}$twoThreads</p>")
         resultList(extra) { t("extra.${it.caseId}.title") }
         append("</section>")
     }
@@ -307,11 +314,13 @@ internal class ReportPage(
         append("<table><thead><tr><th>${t("retest.case")}</th><th>${t("retest.before")}</th><th>${t("retest.after")}</th><th>${t("retest.change")}</th></tr></thead><tbody>")
         for (case in earlier.cases.sortedWith(compareBy({ it.adapter != record.mainAdapter }, { it.layer }, { it.attemptId }))) {
             val where = if (case.adapter == record.mainAdapter) "" else "${t("comma")} ${adapter(case.adapter)}"
-            append("<tr data-retest=\"${escaped(retestFact(case))}\"><th scope=\"row\">${isolated(case.attemptId)} ${t("layer.${case.layer}")}$where</th>")
+            val hasOrders = earlier.cases.count { it.caseId == case.caseId && it.layer == case.layer && it.adapter == case.adapter } > 1
+            val order = if (hasOrders) "${t("comma")} ${t("case.attempt", isolated(case.attemptId.substringAfter('-')))}" else ""
+            append("<tr data-retest=\"${escaped(retestFact(case))}\"><th scope=\"row\">${isolated(case.caseId)} ${t("layer.${case.layer}")}$order$where</th>")
             append("<td>${chip(case.before)}</td><td>${chip(case.after)}</td><td>${t("retest.${changeOf(case)}")}</td></tr>")
         }
         append("</tbody></table>")
-        if (record.build.variant != earlier.build.variant) append("<p class=\"dim\">${t("retest.demo")}</p>")
+        if (earlier.build.variant == "vulnerable" && record.build.variant == "fixed") append("<p class=\"dim\">${t("retest.demo")}</p>")
         append("</section>")
     }
 

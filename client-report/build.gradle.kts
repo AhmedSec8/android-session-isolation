@@ -4,7 +4,11 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
     `java-library`
+    `maven-publish`
 }
+
+group = "com.ahmedsec8.sessionisolation"
+version = rootProject.version
 
 kotlin {
     compilerOptions {
@@ -16,6 +20,16 @@ kotlin {
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("clientReport") {
+            artifactId = "session-isolation-client-report"
+            from(components["java"])
+        }
+    }
 }
 
 dependencies {
@@ -53,12 +67,14 @@ tasks.register<JavaExec>("screenReport") {
     val projectName = providers.gradleProperty("projectName")
     val language = providers.gradleProperty("language")
     val base = rootProject.layout.projectDirectory.asFile
+    val retestOf = providers.gradleProperty("retestOf")
     val output = rootProject.layout.buildDirectory.dir("client-reports").get().asFile
     argumentProviders.add {
         listOf(
             "--readings=${base.resolve(readings.orNull ?: throw GradleException("Say where the readings are: -Preadings=<folder>"))}",
             "--project=${projectName.orNull ?: throw GradleException("Name the project: -PprojectName=<name>")}",
             "--language=${language.orNull ?: throw GradleException(languageHelp)}",
+            "--retest-of=${retestOf.map { base.resolve(it).path }.getOrElse("")}",
             "--output=$output",
         )
     }

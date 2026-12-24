@@ -30,6 +30,7 @@ class LayerSummary(record: RunRecord, val layer: Layer) {
         main.filter { it.caseId == id }.map { it.verdict }.maxByOrNull(::severity) ?: Verdict.NOT_RUN
     }
     val passed: Int get() = verdicts.values.count { it == Verdict.PASS }
+    val notRun: Int get() = verdicts.values.count { it == Verdict.NOT_RUN }
     val furtherChecks: Int get() = further.size
     val furtherPassed: Int get() = further.count { it.verdict == Verdict.PASS }
 
@@ -53,7 +54,8 @@ class LayerSummary(record: RunRecord, val layer: Layer) {
     companion object {
         /** Failures in which an ended session still had an effect. */
         val FROM_ENDED_SESSIONS: Set<String> = setOf(
-            ViolationKind.OTHER_USERS_DATA, ViolationKind.DATA_AFTER_SIGN_OUT, ViolationKind.OWN_OLDER_DATA, ViolationKind.STATE_DISTURBED,
+            ViolationKind.OTHER_USERS_DATA, ViolationKind.DATA_AFTER_SIGN_OUT, ViolationKind.OWN_OLDER_DATA, ViolationKind.OLD_ERROR,
+            ViolationKind.STATE_DISTURBED,
         ).map { it.name }.toSet()
 
         private fun severity(verdict: Verdict): Int = when (verdict) {
@@ -81,7 +83,7 @@ enum class Priority { HIGH, MEDIUM, LOW, NONE }
 /** Decided by what was proven, not by how it looks. */
 fun priorityOf(reasonCode: String): Priority = when (reasonCode) {
     ViolationKind.OTHER_USERS_DATA.name, ViolationKind.DATA_AFTER_SIGN_OUT.name -> Priority.HIGH
-    ViolationKind.OWN_OLDER_DATA.name, ViolationKind.CURRENT_DATA_REJECTED.name, ViolationKind.STATE_DISTURBED.name -> Priority.MEDIUM
+    ViolationKind.OWN_OLDER_DATA.name, ViolationKind.OLD_ERROR.name, ViolationKind.CURRENT_DATA_REJECTED.name, ViolationKind.STATE_DISTURBED.name -> Priority.MEDIUM
     ViolationKind.ERROR_NOT_SHOWN.name, ViolationKind.ERROR_NOT_CLEARED.name, ViolationKind.WRONG_LOADING_STATE.name -> Priority.LOW
     else -> Priority.NONE
 }
