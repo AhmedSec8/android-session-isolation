@@ -1,6 +1,7 @@
 package com.ahmedsec8.sessionisolation.clientreport
 
 import com.ahmedsec8.sessionisolation.Verdict
+import java.time.OffsetDateTime
 import kotlin.io.path.Path
 
 /**
@@ -24,9 +25,10 @@ fun main(args: Array<String>) = reportErrors {
     val all = observed +
         PLANNED_CASES.map { notRun(it, Layer.STATE, adapter, variant, REASON_NO_CODE) } +
         (PLANNED_SCREEN_CASES - seen.toSet()).map { notRun(it, Layer.SCREEN, adapter, variant, REASON_NOT_READ) }
-    val project = requireNotNull(options["--project"]) { "Name the project: --project=<name>" }
+    val project = requireNotNull(options["--project"]?.takeIf { it.isNotBlank() }) { "Name the project: --project=<name>" }
+    val first = runs.map { OffsetDateTime.parse(it.first.recordedAt) }.min()
     val record = RunRecord(
-        RunStart(variant).runId, project, Build(app.version, variant), startedAt = runs.minOf { it.first.recordedAt }, RunStart(variant).timeZone,
+        RunStart(variant).runId, project, Build(app.version, variant), first.toString(), "UTC${first.offset}",
         TEST_COMPUTER, runs.map { it.first.device }.distinct(), adapter, all.map { it.observation }, all.flatMap { it.files }.map { it.first },
         retestOf = options["--retest-of"]?.takeIf { it.isNotEmpty() }?.let { earlier -> compareWith(readRecord(Path(earlier)), project, all.map { it.observation }) },
     )

@@ -94,7 +94,7 @@ internal class ReportPage(
         }
         append("</div><dl class=\"facts\">")
         fact("next.heading", t("next.${nextStep()}"))
-        val lost = lostFiles.mapNotNull { files[it]?.path }
+        val lost = lostFiles.mapNotNull { files[it]?.shownName }
         fact(
             "package.heading",
             if (lost.isEmpty()) t("package.COMPLETE") else t("package.INCOMPLETE", Html(lost.joinToString(" ") { isolated(it).markup })),
@@ -106,7 +106,7 @@ internal class ReportPage(
     private fun nextStep(): String = listOf(state, screen).mapNotNull { it.worstFailure }.ifEmpty { null }
         ?.let { failures -> if (failures.any { it.reasonCode in LayerSummary.FROM_ENDED_SESSIONS }) "FAIL_DATA" else "FAIL_FUNCTION" }
         ?: "INCONCLUSIVE".takeIf { state.hasGaps || screen.hasGaps }
-        ?: listOf(state, screen).firstOrNull { it.verdict == Verdict.NOT_RUN }?.answer
+        ?: listOf(state, screen).map { it.answer }.firstOrNull { it == "PARTLY_RUN" || it == "NOT_RUN" }
         ?: "PASS"
 
     private fun StringBuilder.timelines() {
@@ -244,13 +244,13 @@ internal class ReportPage(
     }
 
     private fun linked(file: Attachment, content: Html): String =
-        if (file.id in lostFiles) t("evidence.lost", isolated(file.path)).markup
+        if (file.id in lostFiles) t("evidence.lost", isolated(file.shownName)).markup
         else "<a href=\"${escaped(file.path)}\">$content</a>"
 
     private fun picture(file: Attachment): String {
         val moment = t("checkpoint.${checkNotNull(file.checkpoint) { "${file.id} has no checkpoint" }}")
         val source = embedded(file)
-        if (file.id in lostFiles || source == null) return "<figure class=\"lost\">${t("evidence.lost", isolated(file.path))}</figure>"
+        if (file.id in lostFiles || source == null) return "<figure class=\"lost\">${t("evidence.lost", isolated(file.shownName))}</figure>"
         val alt = texts["evidence.image.alt"].replace("{0}", texts["checkpoint.${file.checkpoint}"])
         val image = Html("<img src=\"$source\" alt=\"${escaped(alt)}\" />")
         return "<figure>${linked(file, image)}<figcaption>$moment</figcaption></figure>"
@@ -269,7 +269,11 @@ internal class ReportPage(
         if (extra.isEmpty()) return
         val twoThreads = if (Scenario.entries.any { it.needsTwoThreads && it.name in extra.map { check -> check.caseId } }) " ${t("additional.two_threads")}" else ""
         append("<section><h2>${t("additional.heading")}</h2><p>${t("additional.intro")}$twoThreads</p>")
-        resultList(extra) { t("extra.${it.caseId}.title") }
+        resultList(extra) { check ->
+            val several = extra.count { it.caseId == check.caseId } > 1
+            val which = if (several) "${t("comma")} ${t("extra.attempt", isolated(check.attemptId.substringAfterLast('-')))}" else ""
+            Html("${t("extra.${check.caseId}.title")}$which")
+        }
         append("</section>")
     }
 
@@ -306,7 +310,7 @@ internal class ReportPage(
 
     private fun StringBuilder.retest() {
         val earlier = record.retestOf ?: return
-        append("<section><h2>${t("retest.heading")}</h2><p>${t("retest.intro", isolated(earlier.runId), variant(earlier.build.variant))}</p>")
+        append("<section><h2>${t("retest.heading")}</h2><p>${t("retest.intro", isolated(earlier.runId), isolated(earlier.build.version), variant(earlier.build.variant))}</p>")
         if (!earlier.sameContract) {
             append("<p>${t("retest.other_contract")}</p></section>")
             return
@@ -335,11 +339,11 @@ internal class ReportPage(
     private fun StringBuilder.limits() {
         append("<section><h2>${t("limits.heading")}</h2><ul>")
         if (screenOnly) {
-            append("<li>${t("limits.screen_only")}</li><li>${t("limits.screen_only.accounts")}</li>")
+            append("<li>${t("limits.screen_only")}</li>")
         } else {
             append("<li>${t("limits.data")}</li><li>${t("limits.state")}</li>")
         }
-        if (screen.answer != "NOT_RUN") append("<li>${t("limits.screen")}</li>")
+        if (screen.answer != "NOT_RUN") append("<li>${t("limits.screen")}</li><li>${t("limits.accounts")}</li>")
         texts.list("limits").forEach { append("<li>${fill(it)}</li>") }
         append("</ul></section>")
         if (record.notes.isEmpty()) return

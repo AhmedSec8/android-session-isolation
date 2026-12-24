@@ -11,6 +11,8 @@ import com.ahmedsec8.sessionisolation.Verdict
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
@@ -65,7 +67,7 @@ fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject, adapter:
             add(
                 Attachment(
                     id, "attachments/$id.png", AttachmentKind.SCREENSHOT, picture?.let(ReportFolder::sha256),
-                    reading.checkpoint.name, run.device.locale,
+                    reading.checkpoint.name, run.device.locale, Path.of(name).name,
                 ) to picture,
             )
         }
@@ -117,6 +119,11 @@ fun readScreenRuns(folder: Path): List<Pair<ScreenRun, Path>> {
                     "Cases: ${ScreenJudge.cases.joinToString()}. docs/METHOD.md has a complete example", wrong,
             )
         }
+        try {
+            OffsetDateTime.parse(run.recordedAt)
+        } catch (_: DateTimeParseException) {
+            throw IllegalArgumentException("${file.name}: recorded_at has to look like 2026-12-24T18:30:00+03:00, not \"${run.recordedAt}\"")
+        }
         require(run.caseId in ScreenJudge.cases) { "${file.name}: ${run.caseId} cannot be judged from the screen, only ${ScreenJudge.cases.joinToString()}" }
         run to file
     }
@@ -143,6 +150,9 @@ fun compareWith(earlier: RunRecord, project: String, now: List<Observation>): Re
         before[sameCheck(current)]?.let {
             RetestCase(current.caseId, current.attemptId, current.layer, current.adapter, it.verdict, current.verdict)
         }
+    }
+    require(!comparable || cases.isNotEmpty()) {
+        "Run ${earlier.runId} has no check in common with this one. A report from readings alone and one from the code use other names for the same screen"
     }
     return RetestReference(earlier.runId, earlier.build, comparable, cases)
 }

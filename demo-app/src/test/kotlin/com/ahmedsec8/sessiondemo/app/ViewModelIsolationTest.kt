@@ -81,8 +81,8 @@ class ViewModelIsolationTest {
     // This ViewModel lives on the main thread, so the scenarios that need a second thread cannot happen to it.
     private val scenarios = Scenario.entries.filter { !it.needsTwoThreads }
 
-    // In these two no old response arrives, so a missing guard does no harm.
-    private val harmless = setOf(Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION)
+    // In the first two no old response arrives. In the third one this ViewModel is done before the user can sign out.
+    private val harmless = setOf(Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION, Scenario.DURING_PROCESSING)
 
     @Test
     fun unguardedViewModelLeaks() = (scenarios - harmless).forEach { assertEquals("$it", setOf(Verdict.FAIL), verdicts(it, guarded = false)) }

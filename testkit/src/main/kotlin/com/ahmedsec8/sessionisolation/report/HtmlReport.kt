@@ -43,7 +43,7 @@ internal class HtmlReport(private val report: IsolationReport) {
 
     private fun StringBuilder.retest() {
         append("<section><h2>The defect and the retest</h2><p>In most of the ${demo.map { it.trace.scenario }.distinct().size} scenarios ")
-        append("the old session’s response lands at a different point of the session switch. The last two check that current ")
+        append("the old session’s response lands at a different point of the session switch. Two check that current ")
         append("updates and errors still work. Both implementations get the same treatment.</p>")
         append("<p><b>Expected behaviour:</b> once a session has ended, nothing of it is written to the state again or left in it, ")
         append("and the next session shows its own data.</p>")

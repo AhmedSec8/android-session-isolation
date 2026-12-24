@@ -36,8 +36,17 @@ public interface TestEnvironment<S : Any> {
     /** Launch app work here. */
     public val scope: CoroutineScope
 
-    /** The virtual-time dispatcher behind [scope]. Use it wherever the app accepts an injected dispatcher. */
+    /** The virtual-time dispatcher behind [scope]. It stands for the main thread. */
     public val dispatcher: CoroutineDispatcher
+
+    /**
+     * Inject this where the app takes a dispatcher for background work, such as Dispatchers.IO or Dispatchers.Default.
+     *
+     * Everything on it starts one virtual millisecond later. So there is always a moment at which the main thread is free
+     * and the work is not done yet, and [Scenario.DURING_PROCESSING] can sign out exactly then. On a real dispatcher that
+     * moment may be too short to be hit.
+     */
+    public val backgroundDispatcher: CoroutineDispatcher
 
     /** Produces the synthetic payloads. Call it from your fake data source. */
     public val backend: ControlledBackend

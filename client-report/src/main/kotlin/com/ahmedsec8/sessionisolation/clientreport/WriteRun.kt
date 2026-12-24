@@ -10,7 +10,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Runs the scenarios on your own app and writes the client report. Call it from a test in your project.
+ * Runs the scenarios on your own app and writes the client report. Call it from a test in your project. It reports a
+ * failure in the report and does not throw, so the test that calls it stays green; assert the verdicts in another one.
  *
  * @param language what the client asked for: `ar`, `en` or `both`. There is no default on purpose.
  * @param severalThreads whether the app can change its session or its state off the main thread. If it cannot, the three
@@ -32,6 +33,7 @@ fun <S : Any> writeClientReport(
     subject: SubjectFactory<S>,
 ): Path {
     val languages = Language.choice(language)
+    require(project.isNotBlank() && version.isNotBlank()) { "The report has to name the project and its version" }
     val start = RunStart(OWN_APP)
     val screens = screenReadings?.let(::readScreenRuns).orEmpty()
     requireOneBuildOnOneDevice(screens.map { it.first }, version)

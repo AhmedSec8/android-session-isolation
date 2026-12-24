@@ -63,7 +63,10 @@ private class ScenarioRun<S : Any>(
     private val scheduler = TestCoroutineScheduler()
     private val job = SupervisorJob()
 
-    override val dispatcher: VirtualTimeDispatcher = VirtualTimeDispatcher(StandardTestDispatcher(scheduler))
+    private val virtual = StandardTestDispatcher(scheduler)
+
+    override val dispatcher: VirtualTimeDispatcher = VirtualTimeDispatcher(virtual)
+    override val backgroundDispatcher: BackgroundDispatcher = BackgroundDispatcher(virtual)
     override val scope: CoroutineScope =
         CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, failure -> recordFailure(failure) })
     override val backend: ControlledBackend = ControlledBackend(recorder, delivery, job)
@@ -174,9 +177,43 @@ private class ScenarioRun<S : Any>(
             Scenario.DURING_RESPONSE_WRITE -> switchDuringResponseWrite()
             Scenario.BEFORE_SIGN_OUT_WRITE -> respondDuringSignOut(PausePoint.BEFORE_WRITE)
             Scenario.AFTER_SIGN_OUT_WRITE -> respondDuringSignOut(PausePoint.AFTER_WRITE)
+            Scenario.DURING_PROCESSING -> {
+                step("The response arrives in time; the user signs out before the app is done with it")
+                var seen = dispatcher.handedOver
+                held.forEach { backend.release(it) }
+                held = emptyList()
+                scheduler.runCurrent()
+                repeat(attempt - 1) {
+                    // One step further: until background work has returned something, and what follows from it has begun.
+                    if (dispatcher.handedOver == seen && onRealThreads().isNotEmpty()) waitFor(REAL_WORK_LIMIT) { dispatcher.handedOver > seen }
+                    if (dispatcher.handedOver > seen) seen = dispatcher.handedOver else scheduler.advanceTimeBy(1.milliseconds)
+                    scheduler.runCurrent()
+                }
+                recorder.record(SignOutStarted(session))
+                subject.signOut()
+                finishSignOut()
+                openSession(nextUser)
+            }
             Scenario.SINGLE_SESSION -> error("Handled above")
         }
-        load("The current session loads again, to bring out anything the old response left behind")
+        // An error can make an app fall back on something it has kept, so this comes before anything new is loaded.
+        step("The current session asks again and gets an error, to bring out anything the old response left behind")
+        failEverything()
+        load("The current session loads again")
+    }
+
+    /** Asks for data. The backend stays down until the app stops trying, however long it waits between its attempts. */
+    private fun failEverything() {
+        subject.requestData()
+        settle()
+        checkpoint()
+        repeat(MAX_FOLLOW_UPS) {
+            if (backend.unreleased().isEmpty() && unfinishedWork().isEmpty()) return@repeat
+            backend.unreleased().forEach { backend.release(it, failing = true) }
+            settle()
+        }
+        checkWork()
+        checkpoint()
     }
 
     /** Ends with session 1 showing its own data. */
@@ -198,16 +235,7 @@ private class ScenarioRun<S : Any>(
 
     private fun failAndRecover() {
         step("The same session asks again; every answer is an error until the app stops trying")
-        subject.requestData()
-        settle()
-        checkpoint()
-        repeat(MAX_FOLLOW_UPS) {
-            if (backend.unreleased().isEmpty() && unfinishedWork().isEmpty()) return@repeat
-            backend.unreleased().forEach { backend.release(it, failing = true) }
-            settle()
-        }
-        checkWork()
-        checkpoint()
+        failEverything()
 
         step("The same session tries again and succeeds")
         subject.requestData()
@@ -267,7 +295,7 @@ private class ScenarioRun<S : Any>(
             arrive { backend.release(request, failing) }
             repeat(MAX_FOLLOW_UPS) {
                 val followUps = backend.unreleasedExceptOf(active) - late.toSet()
-                if (followUps.isNotEmpty()) arrive { followUps.forEach { backend.release(it) } }
+                if (followUps.isNotEmpty()) arrive { followUps.forEach { backend.release(it, failing) } }
             }
         }
         checkpoint()
@@ -398,7 +426,6 @@ private class ScenarioRun<S : Any>(
      */
     private fun waitForRealThreads(): Boolean {
         val before = dispatcher.handedOver
-        fun onRealThreads() = (busyCoroutines() - notWaitedFor).let { it - it.onTestDispatcher() }
         if (busyCoroutines().isEmpty()) return false
         val limit = if (onRealThreads().isEmpty() && before == 0) FIRST_HAND_OVER_LIMIT else HAND_OVER_LIMIT
         if (onRealThreads().isNotEmpty()) {
@@ -414,6 +441,8 @@ private class ScenarioRun<S : Any>(
         return dispatcher.handedOver > before
     }
 
+    private fun onRealThreads(): Set<Job> = (busyCoroutines() - notWaitedFor).let { it - it.onTestDispatcher() }
+
     private fun runningCoroutines(): Set<Job> {
         fun Job.descendants(): Sequence<Job> = children.flatMap { sequenceOf(it) + it.descendants() }
         // A bare Job or SupervisorJob is a container, not work.
@@ -426,13 +455,22 @@ private class ScenarioRun<S : Any>(
     private fun busyCoroutines(): Set<Job> = unfinishedWork() - backend.waitingCoroutines()
 
     /** Work on any other dispatcher runs in real time. */
-    private fun Set<Job>.onTestDispatcher(): Set<Job> =
-        filter { (it as CoroutineScope).coroutineContext[ContinuationInterceptor] === dispatcher }.toSet()
+    private fun Set<Job>.onTestDispatcher(): Set<Job> = filter { it.interceptor().let { on -> on === dispatcher || on === backgroundDispatcher } }.toSet()
+
+    /** Null for a coroutine that another thread is just creating: it is listed before it has a context. */
+    private fun Job.interceptor(): ContinuationInterceptor? = try {
+        (this as CoroutineScope).coroutineContext[ContinuationInterceptor]
+    } catch (_: NullPointerException) {
+        null
+    }
 
     private fun step(description: String) = recorder.record(Step(description))
 
-    private fun recordFailure(failure: Throwable) =
+    private fun recordFailure(failure: Throwable) {
+        // An app that does not catch network errors has a problem, but only two scenarios are about that.
+        if (failure is SyntheticFailure && scenario != Scenario.OLD_REQUEST_FAILS && scenario != Scenario.SINGLE_SESSION) return
         recorder.record(AppFailure("${failure::class.simpleName}: ${failure.message}"))
+    }
 
     private val nextUser: String = when (scenario) {
         Scenario.SAME_USER_AFTER_LOAD, Scenario.SAME_USER_BEFORE_LOAD -> FIRST_USER

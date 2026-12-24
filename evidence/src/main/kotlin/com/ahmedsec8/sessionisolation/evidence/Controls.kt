@@ -8,6 +8,7 @@ import com.ahmedsec8.sessiondemo.SessionStore
 import com.ahmedsec8.sessiondemo.answer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.getAndUpdate
@@ -87,6 +88,22 @@ class CheckThenWriteStore(api: ProfileApi, scope: CoroutineScope, flow: MutableS
             val result = api.answer(token)
             val current = flow.value
             if (current.generation == generation) flow.value = current.with(result)
+        }
+    }
+}
+
+/** Wrong even on one thread: between the check and the write the coroutine is suspended, and the user can sign out. */
+class SuspendsAfterCheckStore(api: ProfileApi, scope: CoroutineScope, flow: MutableStateFlow<SessionState>) :
+    ControlStore(api, scope, flow) {
+    override fun refresh() {
+        val token = token ?: return
+        val generation = flow.value.generation
+        flow.update { it.waiting() }
+        scope.launch {
+            val result = api.answer(token)
+            if (flow.value.generation != generation) return@launch
+            delay(100)
+            flow.update { it.with(result) }
         }
     }
 }

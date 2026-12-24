@@ -6,8 +6,10 @@ import com.ahmedsec8.sessionisolation.EvidenceGap.LOADING_NOT_OBSERVED
 import com.ahmedsec8.sessionisolation.ViolationKind.CURRENT_DATA_REJECTED
 import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_CLEARED
 import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_SHOWN
+import com.ahmedsec8.sessionisolation.ViolationKind.OLD_ERROR
 import com.ahmedsec8.sessionisolation.ViolationKind.OTHER_USERS_DATA
 import com.ahmedsec8.sessionisolation.ViolationKind.WRONG_LOADING_STATE
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -77,10 +79,10 @@ class OrdinaryAppsTest {
     }
 
     /** What each scenario leaves open or proves wrong, for those that do not pass. */
-    private fun results(delivery: DeliveryMode = DeliveryMode.SURVIVES_CANCELLATION, app: SubjectFactory<Screen>): Map<Scenario, Set<Enum<*>>> =
-        Scenario.entries.associateWith { scenario ->
+    private fun results(scenarios: List<Scenario> = Scenario.entries, app: SubjectFactory<Screen>): Map<Scenario, Set<Enum<*>>> =
+        scenarios.associateWith { scenario ->
             (1..scenario.attempts).flatMap { attempt ->
-                val judgement = Judge.judge(SessionIsolationCheck(factory = app).run(scenario, delivery, attempt))
+                val judgement = Judge.judge(SessionIsolationCheck(factory = app).run(scenario, attempt = attempt))
                 judgement.violations.map { it.kind }.ifEmpty { judgement.gaps }
             }.toSet()
         }.filterValues { it.isNotEmpty() }
@@ -112,15 +114,17 @@ class OrdinaryAppsTest {
 
     @Test
     fun `network and parsing on real background threads`() {
-        val apps = listOf<suspend (suspend () -> String) -> String>(
-            { fetch -> withContext(Dispatchers.IO) { fetch() } },
-            { fetch -> fetch().let { data -> withContext(Dispatchers.Default) { Thread.sleep(3); data } } },
-            { fetch -> withContext(Dispatchers.IO) { fetch() }.also { delay(500) } },
+        val apps = listOf<suspend (TestEnvironment<Screen>, suspend () -> String) -> String>(
+            { _, fetch -> withContext(Dispatchers.IO) { fetch() } },
+            { _, fetch -> fetch().let { data -> withContext(Dispatchers.Default) { Thread.sleep(3); data } } },
+            { _, fetch -> withContext(Dispatchers.IO) { fetch() }.also { delay(500) } },
+            { _, fetch -> fetch().also { coroutineScope { repeat(20) { async(Dispatchers.Default) { it * it } } } } },
+            { environment, fetch -> withContext(environment.backgroundDispatcher) { fetch() } },
         )
-        for (onRealThreads in apps) repeat(REAL_THREAD_ROUNDS) {
+        for (inBackground in apps) repeat(REAL_THREAD_ROUNDS) {
             assertPasses {
                 object : App(it) {
-                    override suspend fun fetch(token: String) = onRealThreads { super.fetch(token) }
+                    override suspend fun fetch(token: String) = inBackground(environment) { super.fetch(token) }
                 }
             }
         }
@@ -267,6 +271,92 @@ class OrdinaryAppsTest {
     }
 
     // --- Defects -----------------------------------------------------------------------------------------------------
+
+    /** The next three are what a stranger wrote when asked to fool this tool, and did. */
+    @Test
+    fun `an old answer kept for a time without network`() {
+        fun app(remembersWhose: Boolean) = SubjectFactory<Screen> {
+            object : App(it) {
+                private var kept: Pair<String, String>? = null
+
+                override fun signOut() {
+                    kept = null
+                    super.signOut()
+                }
+
+                override suspend fun fetch(token: String) = super.fetch(token).also { data -> kept = token to data }
+                override fun failed(now: Screen, reason: String): Screen {
+                    val fallback = kept?.takeIf { (owner, _) -> !remembersWhose || owner == token }?.second
+                    return super.failed(now, reason).copy(data = fallback ?: now.data)
+                }
+            }
+        }
+        assertPasses(app(remembersWhose = true))
+        assertEquals(setOf(OTHER_USERS_DATA), results(app = app(remembersWhose = false))[Scenario.AFTER_NEXT_LOAD])
+    }
+
+    @Test
+    fun `an old error that shows only after a retry`() {
+        val results = results {
+            object : App(it) {
+                override suspend fun fetch(token: String): String = try {
+                    super.fetch(token)
+                } catch (_: IOException) {
+                    delay(1_000)
+                    super.fetch(token)
+                }
+
+                override fun discarded(now: Screen) = now // the data is guarded
+
+                override fun requestData() {
+                    val asking = token ?: return
+                    val session = state.value.session
+                    state.update { now -> started(now) }
+                    environment.scope.launch {
+                        try {
+                            val data = fetch(asking)
+                            state.update { now -> if (now.session == session) loaded(now, data) else now }
+                        } catch (failure: IOException) {
+                            state.update { now -> failed(now, "${failure.message}") } // the error is not
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(setOf(OLD_ERROR), results[Scenario.OLD_REQUEST_FAILS])
+    }
+
+    @Test
+    fun `a check that is out of date when the parsing is done`() {
+        val parsers = listOf<suspend (TestEnvironment<Screen>) -> Unit>(
+            { delay(500) },
+            { withContext(it.backgroundDispatcher) {} },
+            { withContext(Dispatchers.Default) { Thread.sleep(2) } },
+        )
+        val fetchers = listOf<(TestEnvironment<Screen>) -> CoroutineDispatcher>({ it.dispatcher }, { it.backgroundDispatcher }, { Dispatchers.IO })
+        for ((p, parse) in parsers.withIndex()) for ((f, fetcher) in fetchers.withIndex()) {
+            val caught = List(REAL_THREAD_ROUNDS) {
+                results(listOf(Scenario.DURING_PROCESSING)) {
+                    object : App(it) {
+                        override fun requestData() {
+                            val asking = token ?: return
+                            val session = state.value.session
+                            state.update { now -> started(now) }
+                            environment.scope.launch {
+                                val answer = runCatching { withContext(fetcher(environment)) { fetch(asking) } }
+                                if (state.value.session != session) return@launch
+                                parse(environment)
+                                state.update { now -> answer.fold({ data -> loaded(now, data) }, { failure -> failed(now, "${failure.message}") }) }
+                            }
+                        }
+                    }
+                }.values.flatten().any { kind -> kind is ViolationKind }
+            }
+            // On a real dispatcher the work can be over before the coroutine is even suspended. Injected ones are exact.
+            val exact = p < 2 && f < 2
+            if (exact) assertEquals(true, caught.all { it }) else assertEquals(true, caught.any { it })
+        }
+    }
 
     @Test
     fun `an error that nobody is told about`() {

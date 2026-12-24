@@ -96,6 +96,13 @@ public enum class Scenario(
         needsTwoThreads = false,
         planCase = "A08",
     ),
+    DURING_PROCESSING(
+        title = "The session ends while the app is still working on the response",
+        question = "The response arrived in time and may have passed the app’s checks. The app then parses it on another " +
+            "thread, or waits for something, and the user signs out. Does the rest of the work still reach the state?",
+        needsTwoThreads = false,
+        attempts = 3,
+    ),
 }
 
 /** How a held response behaves when the app cancels the coroutine that is waiting for it. */

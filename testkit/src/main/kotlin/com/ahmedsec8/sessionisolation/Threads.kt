@@ -41,3 +41,11 @@ internal class VirtualTimeDispatcher(private val virtual: TestDispatcher) : Coro
         if (Thread.currentThread() !== driver) count.incrementAndGet()
     }
 }
+
+/** Starts every task one virtual millisecond after it was handed over. */
+@OptIn(InternalCoroutinesApi::class)
+internal class BackgroundDispatcher(private val virtual: TestDispatcher) : CoroutineDispatcher(), Delay by virtual {
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        virtual.invokeOnTimeout(1, block, context)
+    }
+}

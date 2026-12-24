@@ -72,7 +72,7 @@ tasks.register<JavaExec>("screenReport") {
     argumentProviders.add {
         listOf(
             "--readings=${base.resolve(readings.orNull ?: throw GradleException("Say where the readings are: -Preadings=<folder>"))}",
-            "--project=${projectName.orNull ?: throw GradleException("Name the project: -PprojectName=<name>")}",
+            "--project=${projectName.orNull?.ifBlank { null } ?: throw GradleException("Name the project: -PprojectName=<name>")}",
             "--language=${language.orNull ?: throw GradleException(languageHelp)}",
             "--retest-of=${retestOf.map { base.resolve(it).path }.getOrElse("")}",
             "--output=$output",

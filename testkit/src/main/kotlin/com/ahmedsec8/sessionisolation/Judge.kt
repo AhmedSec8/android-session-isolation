@@ -134,7 +134,7 @@ private val Scenario.proofs: Set<Proof>
         Scenario.UPDATE_BEFORE_SIGN_OUT -> setOf(Proof.SIGN_OUT, Proof.VALID_UPDATE)
         Scenario.SINGLE_SESSION -> setOf(Proof.RECOVERY)
         else -> setOf(Proof.SIGN_OUT, Proof.OLD_RESPONSE, Proof.FRESH_DATA) +
-            if (needsTwoThreads) emptySet() else setOf(Proof.QUIET_STATE)
+            if (needsTwoThreads || this == Scenario.DURING_PROCESSING) emptySet() else setOf(Proof.QUIET_STATE)
     }
 
 private class Reading(private val trace: Trace) {
@@ -185,8 +185,9 @@ private class Reading(private val trace: Trace) {
             validUpdateShown = if (Proof.VALID_UPDATE in proofs) validUpdateShown() else null,
             recoveryShown = if (Proof.RECOVERY in proofs) recoveryShown() else null,
         )
-        // A leak that went on after the arrival is why the state did not stand still. That is no second problem.
-        val gaps = gaps(evidence) - if (exposures.isEmpty()) emptySet() else setOf(EvidenceGap.STATE_NOT_QUIET)
+        // A leak is itself the proof that the old response arrived, and the reason why the state did not stand still.
+        val gaps = gaps(evidence) -
+            if (exposures.isEmpty()) emptySet() else setOf(EvidenceGap.STATE_NOT_QUIET, EvidenceGap.LATE_RESPONSE_NOT_DELIVERED)
         val verdict = when {
             violations.isNotEmpty() -> Verdict.FAIL
             gaps.isEmpty() -> Verdict.PASS
@@ -329,6 +330,8 @@ private class Reading(private val trace: Trace) {
             }?.seq
             Scenario.BEFORE_SIGN_OUT_WRITE -> deliveryDuringPause(PausePoint.BEFORE_WRITE)
             Scenario.AFTER_SIGN_OUT_WRITE -> deliveryDuringPause(PausePoint.AFTER_WRITE)
+            // Any answer after the first display: this scenario has only one, and sign-out follows it at once.
+            Scenario.DURING_PROCESSING -> baselineShown?.let { firstSessionDelivery(it + 1..nextStarted) }
             Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION -> null
         }
     }

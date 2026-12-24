@@ -49,7 +49,7 @@ data class RunRecord(
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 
     companion object {
-        const val CONTRACT_VERSION = "3"
+        const val CONTRACT_VERSION = "4"
         const val SCHEMA_VERSION = 1
         private val JSON = Json { prettyPrint = true }
 
@@ -170,7 +170,11 @@ data class Attachment(
     val sha256: String?,
     val checkpoint: String? = null,
     @SerialName("ui_locale") val uiLocale: String? = null,
+    /** What the file was called where it came from. */
+    @SerialName("original_name") val originalName: String? = null,
 ) {
+    val shownName: String get() = originalName ?: path
+
     init {
         requireSafeName("attachment", id)
         require(path.startsWith("attachments/")) { "$path is not in the folder for attachments" }

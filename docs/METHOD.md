@@ -20,6 +20,7 @@ Every run starts the same way: A signs in, loads, and the state is read. This is
 | A06 | `RAPID_SWITCHES` | twice, from A and from B, after A is back; run in both orders | user ids again, now with two answers |
 | A07 | `UPDATE_BEFORE_SIGN_OUT` | none. A valid answer arrives just before sign-out | a guard that drops valid updates |
 | A08 | `SINGLE_SESSION` | none. Success, error, retry in one session | an app that ignores or hides answers |
+| | `DURING_PROCESSING` | while A is signed in; A signs out before the app is done with it. Run at three moments | check, then wait or parse in the background, then write |
 | | `BEFORE_NEXT_LOAD` | after B has signed in, before B has asked for anything | "latest request wins" |
 | | `SAME_USER_BEFORE_LOAD` | after A has signed back in, before A has asked | comparing user ids and request order |
 | | `DURING_RESPONSE_WRITE` | while A is signed in; a second thread switches sessions just before the write | check, then write |
@@ -30,7 +31,7 @@ A01 to A08 are the planned cases of the client report. The rest are reported the
 
 The driver answers every follow-up request too, so an app that needs several answers before it writes is tested at the same points.
 
-Except in A07 and A08, a session loads once more at the end. This brings out anything the old response left in a cache or in the credentials. A03 does not depend on it: its verdict needs no new sign-in, but a leak that the later sign-in brings out still counts.
+Except in A07 and A08, a session asks twice more at the end. The first answer is an error, because an app may fall back on something it has kept, the second one succeeds. This brings out anything the old response left in a cache or in the credentials. A03 does not depend on it: its verdict needs no new sign-in, but a leak that the later sign-in brings out still counts.
 
 In the one-thread scenarios no virtual time passes while an old response arrives, so none of the app's timers can fire. If what the adapter renders changes in that moment, and the app had nothing else to do, the old response changed it, even if no old data can be recognised. After that the app is left alone, five minutes of virtual time by default. A change then has no known cause: it may be a clock or a late effect of the old response, so the scenario ends `INCONCLUSIVE`.
 
@@ -103,7 +104,7 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 
 ## How the tool itself is checked
 
-- Verdicts for 22 control rows are predicted in advance; a mismatch fails the build. Several were added because an earlier version of this tool let them pass.
+- Verdicts for 23 control rows are predicted in advance; a mismatch fails the build. Several were added because an earlier version of this tool let them pass.
 - Judge tests use hand-written traces. Removing any event a `PASS` rests on must remove the `PASS`. Inserting one foreign write anywhere after sign-out must produce a `FAIL`. A lost, repeated or unfinished recording must end `INCONCLUSIVE`, unless it already proves a violation.
 - [`OrdinaryAppsTest`](../testkit/src/test/kotlin/com/ahmedsec8/sessionisolation/OrdinaryAppsTest.kt) holds common correct ways to write a screen, which must never `FAIL`, next to small defects in them, which must not `PASS`. Most of them come from reviews that found the tool wrong.
 - One-thread runs are repeated and must give an identical trace. Two-thread runs are repeated 100 times and must give the same verdict; their event order may vary when threads compete for a lock.

@@ -41,14 +41,22 @@ class LayerSummary(record: RunRecord, val layer: Layer) {
     val worstFailure: Observation? =
         (main + further).filter { it.verdict == Verdict.FAIL }.minByOrNull { ViolationKind.valueOf(it.reasonCode) }
 
-    val verdict: Verdict get() = if (worstFailure != null) Verdict.FAIL else verdicts.values.maxBy(::severity)
+    /** Some cases passed and others never started. That is not a run that did not happen, and not a pass. */
+    private val partlyRun: Boolean get() = verdicts.values.toSet() == setOf(Verdict.PASS, Verdict.NOT_RUN)
+
+    val verdict: Verdict
+        get() = when {
+            worstFailure != null -> Verdict.FAIL
+            partlyRun -> Verdict.INCONCLUSIVE
+            else -> verdicts.values.maxBy(::severity)
+        }
 
     /** Which sentence answers the question of the report: what happened, not only that something did. */
     val answer: String
         get() = when (verdict) {
             Verdict.FAIL -> worstFailure?.reasonCode?.takeIf { it in FROM_ENDED_SESSIONS } ?: "FAIL_FUNCTION"
-            Verdict.PASS, Verdict.INCONCLUSIVE -> verdict.name
-            Verdict.NOT_RUN -> if (verdicts.values.all { it == Verdict.NOT_RUN }) "NOT_RUN" else "PARTLY_RUN"
+            Verdict.INCONCLUSIVE -> if (partlyRun) "PARTLY_RUN" else verdict.name
+            Verdict.PASS, Verdict.NOT_RUN -> verdict.name
         }
 
     companion object {

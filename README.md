@@ -68,19 +68,20 @@ A driver plays the session switch with virtual time and explicit gates, so there
 
 ## Would it notice a bad fix?
 
-There are 13 scenarios. In eleven of them an old answer arrives at a different point of the switch, because a fix can be safe at ten of them and leak at the eleventh. The other two check that valid updates, errors and retries still work, because an app that ignores everything would pass the first eleven. The tool is tested against fixes that look right and are not:
+There are 14 scenarios. In twelve of them the session ends at a different point of an answer’s way into the state, because a fix can be safe at eleven of them and leak at the twelfth. The other two check that valid updates, errors and retries still work, because an app that ignores everything would pass the first twelve. The tool is tested against fixes that look right and are not:
 
 | Approach | What goes wrong |
 |---|---|
-| **Compare the session generation atomically** | nothing: `PASS` in all 13 |
-| **One lock around the check and the write** | nothing: `PASS` in all 13 |
-| No check | leaks everywhere, except when the response is written just before sign-out clears the state |
+| **Compare the session generation atomically** | nothing: `PASS` in all 14 |
+| **One lock around the check and the write** | nothing: `PASS` in all 14 |
+| No check | leaks everywhere, except when the response is written before sign-out clears the state |
 | Compare the user id | leaks when the same user signs back in |
 | Drop a response if a newer request exists | leaks until the next session has made its first request, and when the session switches during the write |
 | Combine the two checks above | leaks only when the same user is back and nothing has loaded yet |
 | Take any answer while the screen is loading | leaks only while the next user is waiting |
 | Guard data, but not errors | leaks only when the old request fails |
 | Check the session, then write | leaks only when the session switches between the two steps |
+| Check the session, wait or parse in the background, then write | leaks if the user signs out in the meantime, even on one thread |
 | Check the session, then lock and write | leaks only when sign-out is about to clear the state |
 | Advance the session counter after clearing the state | leaks only when sign-out has just cleared the state |
 | Guard the state, but not a memory cache | leaks as soon as the cache is shown again |
@@ -90,7 +91,7 @@ There are 13 scenarios. In eleven of them an old answer arrives at a different p
 | Isolate sessions, but swallow errors | leaks nowhere, but a current error is never shown |
 | Cancel the request on sign-out | leaks if the client ignores cancellation. If it honours it, `FAIL` when the session switches during the write and `INCONCLUSIVE` wherever the response never arrives to be tested |
 
-The technical report shows the verdict for each of the 336 runs. Three of the scenarios need a second thread.
+The technical report shows the verdict for each of the 425 runs. Three of the scenarios need a second thread.
 
 [`RealHttpTest`](evidence/src/test/kotlin/com/ahmedsec8/sessionisolation/evidence/RealHttpTest.kt) repeats the main case with OkHttp, a loopback server and real threads, to show that the defect is not an artefact of the simulation.
 
@@ -99,7 +100,7 @@ The technical report shows the verdict for each of the 336 runs. Three of the sc
 The kit is not on Maven Central. Run `./gradlew publishToMavenLocal`, add `mavenLocal()` to your repositories and this to your module:
 
 ```kotlin
-testImplementation("com.ahmedsec8.sessionisolation:session-isolation-client-report:0.3.0") // brings the kit with it
+testImplementation("com.ahmedsec8.sessionisolation:session-isolation-client-report:0.4.0") // brings the kit with it
 testImplementation("junit:junit:4.13.2")
 ```
 
@@ -109,7 +110,7 @@ Your project needs Kotlin 2.3 or newer. The Android Gradle plugin 9 brings an ol
 buildscript { dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0") } }
 ```
 
-Your state holder must accept its `MutableStateFlow`, its `CoroutineScope` and its data source from outside. Then write a small adapter that only forwards calls:
+Your state holder must accept its `MutableStateFlow`, its `CoroutineScope` and its data source from outside. If it takes a dispatcher for background work, give it `environment.backgroundDispatcher`. Then write a small adapter that only forwards calls:
 
 ```kotlin
 class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
@@ -136,7 +137,7 @@ fun inboxIsIsolated() {
 }
 ```
 
-Run all 13 scenarios if any session change or state write can happen off the main thread. If none can, run only those with `needsTwoThreads = false`, as above: the others would report a problem the app cannot have.
+Run all 14 scenarios if any session change or state write can happen off the main thread. If none can, run only those with `needsTwoThreads = false`, as above: the others would report a problem the app cannot have.
 
 A complete, tested version is in [`ViewModelIsolationTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt). It runs as a local JVM test, not on a device. [`MessageListSubject`](evidence/src/main/kotlin/com/ahmedsec8/sessionisolation/evidence/MessageListSubject.kt) wires the same judge to a list of messages, where an old entry can hide below correct ones.
 
@@ -152,9 +153,11 @@ fun reportForTheClient() {
         language = "ar", // what the client asked for: ar, en or both
         output = Path("build/client-reports"),
         severalThreads = false,
-    ) { InboxSubject(it) }
+    ) { InboxSubject(it) } // from com.ahmedsec8.sessionisolation.clientreport
 }
 ```
+
+This test stays green even if the report says that the app failed. The verdicts belong in a test like the one above.
 
 To see one first, run it on the demo app of this repository:
 
@@ -188,7 +191,7 @@ Paths on the command line are relative to the project folder. The planned cases 
 - A text that changes by itself, such as a clock, makes the one-thread scenarios `INCONCLUSIVE` at best. Leave it out of what the adapter renders.
 - "Switch during the write" interrupts the first write that carries an old answer. If the app writes several, for example from parallel requests, the later ones are not raced.
 - Coroutines started at launch or at sign-in are trusted to be collectors. If one of them acts on old data after more than 30 seconds of virtual time, it goes unnoticed. The limit is a parameter. Lower it, for example to `SessionIsolationCheck(settleBudget = 2.seconds) { … }`, if your app puts its own time limit on requests: a request that timed out before the old response came proves nothing and is reported that way.
-- Work on a real dispatcher such as `Dispatchers.IO` gets up to a second of real time at each step. If it takes longer, the scenario ends `INCONCLUSIVE`. An injected test dispatcher is faster and exact.
+- Work on a real dispatcher such as `Dispatchers.IO` gets up to a second of real time at each step. If it takes longer, or if a collector that never ends uses one, for example through `flowOn(Dispatchers.Default)`, the scenario ends `INCONCLUSIVE`. An injected `backgroundDispatcher` is exact; on a real one, background work that is over in microseconds can be missed.
 - An app whose only protection is to cancel its requests at sign-out fails, because by default the fake backend answers cancelled requests too, as callback bridges do. If your client really drops them, run with `DeliveryMode.HONOURS_CANCELLATION`. What never arrived cannot be tested, so most scenarios then end `INCONCLUSIVE`, even if the app is correct.
 - Some correct designs cannot reach `PASS`: requests made from a polling loop or a long-lived collector. An app that shows errors somewhere else, for example in a snackbar, or has no loading indicator, ends `INCONCLUSIVE` in `SINGLE_SESSION`. Timers that start with a user action, such as an automatic sign-out, have to be switched off for the test. Two-thread scenarios also stay `INCONCLUSIVE` if sign-out finishes asynchronously or sign-in starts a collector.
 - An app that blocks the calling thread forever will block the test. Set a JUnit timeout.

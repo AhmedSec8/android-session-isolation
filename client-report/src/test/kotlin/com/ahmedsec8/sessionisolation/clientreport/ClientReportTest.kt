@@ -226,7 +226,7 @@ class ClientReportTest {
             mapOf("count" to "Cases passed: {1} of {0}"),
         )
         for (change in wrong) {
-            val folder = folder(correct.dropLast(1) + stateResults(SampleApp.KEEPS_ERRORS).last { it.observation.caseId == "A08" } + cleanScreens)
+            val folder = folder(correct.filter { it.observation.caseId != "A08" } + stateResults(SampleApp.KEEPS_ERRORS).last { it.observation.caseId == "A08" } + cleanScreens)
             if ("answer.STATE.PASS" !in change) {
                 assertThrows("$change", ReportRejected::class.java) { folder.writeReports(listOf(Language.ENGLISH)) { Dictionary.load(it).with(change) } }
                 assertFalse(folder.path.resolve("report.en.html").exists())
@@ -359,7 +359,9 @@ class ClientReportTest {
         val results = correct + observeScreen(run, file, Subject("fixed", Role.PRODUCT, Verdict.PASS)) + cleanScreens.drop(1)
         val folder = folder(results)
         assertEquals(Verdict.INCONCLUSIVE, RunRecord.parse(folder.recordFile.readText()).observations.first { it.caseId == "A01" && it.layer == Layer.SCREEN }.verdict)
-        assertTrue("Incomplete. Missing or changed files" in folder.writeReports(listOf(Language.ENGLISH)).single().readText())
+        val page = folder.writeReports(listOf(Language.ENGLISH)).single().readText()
+        assertTrue("Incomplete. Missing or changed files" in page)
+        assertTrue("under the name it had", "A01-AFTER_OLD_RESPONSE.png" in page)
     }
 
     @Test
@@ -410,6 +412,8 @@ class ClientReportTest {
         assertEquals(emptyList<RetestCase>(), comparison.cases)
         assertTrue("cannot be compared" in pages(results, recordOf(results).copy(retestOf = comparison)).getValue(Language.ENGLISH))
         assertThrows(IllegalArgumentException::class.java) { compareWith(recordOf(results), "another app", recordOf(results).observations) }
+        val otherNames = recordOf(results).observations.map { it.copy(adapter = "app") }
+        assertThrows("nothing in common", IllegalArgumentException::class.java) { compareWith(recordOf(results), "demo", otherNames) }
     }
 
     @Test
@@ -418,7 +422,7 @@ class ClientReportTest {
         val page = pages(nothing).getValue(Language.ENGLISH)
         for (caseId in PLANNED_CASES) assertTrue(caseId, "data-key=\"$caseId/" in page)
         assertTrue("data-passed=\"0\" data-planned=\"8\"" in page)
-        assertFalse("a report without the app’s code cannot vouch for the accounts", "All accounts and data are invented" in page)
+        assertFalse("a report without the app’s code cannot vouch for the accounts", "invented accounts and data" in page)
     }
 
     // --- Reports on somebody's own app -------------------------------------------------------------------------------
@@ -445,6 +449,13 @@ class ClientReportTest {
     }
 
     @Test
+    fun `one clean case out of three is neither a pass nor a run that did not happen`() {
+        val summary = LayerSummary(recordOf(correct + cleanScreens.first() + unreadScreens().drop(1)), Layer.SCREEN)
+        assertEquals(Verdict.INCONCLUSIVE to "PARTLY_RUN", summary.verdict to summary.answer)
+        assertTrue(pages(correct + cleanScreens.first() + unreadScreens().drop(1)).getValue(Language.ENGLISH).answer(Layer.SCREEN).startsWith("Not fully checked."))
+    }
+
+    @Test
     fun `a file that is not there is named, and so is what a readings file may contain`() {
         val folder = temporary.newFolder().toPath()
         val missing = assertThrows(IllegalArgumentException::class.java) { readRecord(folder.resolve("nope.json")) }
@@ -458,6 +469,8 @@ class ClientReportTest {
             val refused = assertThrows(from, IllegalArgumentException::class.java) { readScreenRuns(folder) }
             assertTrue(refused.message, "screen-A01.json" in refused.message!! && "A01, A03, A04" in refused.message!!)
         }
+        file.writeText(good.replace("2026-01-02T03:04:05+03:00", "yesterday"))
+        assertTrue("yesterday" in assertThrows(IllegalArgumentException::class.java) { readScreenRuns(folder) }.message!!)
     }
 
     @Test
