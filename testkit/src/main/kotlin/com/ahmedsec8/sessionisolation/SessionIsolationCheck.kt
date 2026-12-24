@@ -400,6 +400,7 @@ private class ScenarioRun<S : Any>(
         val before = dispatcher.handedOver
         fun onRealThreads() = (busyCoroutines() - notWaitedFor).let { it - it.onTestDispatcher() }
         if (busyCoroutines().isEmpty()) return false
+        val limit = if (onRealThreads().isEmpty() && before == 0) FIRST_HAND_OVER_LIMIT else HAND_OVER_LIMIT
         if (onRealThreads().isNotEmpty()) {
             waitFor(REAL_WORK_LIMIT) {
                 scheduler.runCurrent()
@@ -408,7 +409,7 @@ private class ScenarioRun<S : Any>(
             notWaitedFor += onRealThreads()
         }
         // Work that has just ended on a real thread hands over its result a moment later.
-        waitFor(HAND_OVER_LIMIT) { busyCoroutines().isEmpty() || dispatcher.handedOver > before }
+        waitFor(limit) { busyCoroutines().isEmpty() || dispatcher.handedOver > before }
         scheduler.runCurrent()
         return dispatcher.handedOver > before
     }
@@ -538,5 +539,8 @@ private class ScenarioRun<S : Any>(
         const val QUIET_STEPS = 10
         val REAL_WORK_LIMIT = 1.seconds
         val HAND_OVER_LIMIT = 100.milliseconds
+
+        /** For an app that has not used a real thread so far. Most never do, and only wait for a timer of their own. */
+        val FIRST_HAND_OVER_LIMIT = 5.milliseconds
     }
 }
