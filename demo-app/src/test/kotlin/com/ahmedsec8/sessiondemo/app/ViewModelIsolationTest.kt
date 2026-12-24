@@ -73,8 +73,10 @@ class ViewModelIsolationTest {
         override fun exposedState() = model.state.value
     }
 
-    private fun verdict(scenario: Scenario, guarded: Boolean): Verdict =
-        Judge.judge(SessionIsolationCheck { InboxSubject(it, guarded) }.run(scenario)).verdict
+    /** One verdict for each order of events that the scenario has. */
+    private fun verdicts(scenario: Scenario, guarded: Boolean): Set<Verdict> = (1..scenario.attempts).map { attempt ->
+        Judge.judge(SessionIsolationCheck { InboxSubject(it, guarded) }.run(scenario, attempt = attempt)).verdict
+    }.toSet()
 
     // This ViewModel lives on the main thread, so the scenarios that need a second thread cannot happen to it.
     private val scenarios = Scenario.entries.filter { !it.needsTwoThreads }
@@ -83,8 +85,8 @@ class ViewModelIsolationTest {
     private val harmless = setOf(Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION)
 
     @Test
-    fun unguardedViewModelLeaks() = (scenarios - harmless).forEach { assertEquals("$it", Verdict.FAIL, verdict(it, guarded = false)) }
+    fun unguardedViewModelLeaks() = (scenarios - harmless).forEach { assertEquals("$it", setOf(Verdict.FAIL), verdicts(it, guarded = false)) }
 
     @Test
-    fun guardedViewModelIsIsolated() = scenarios.forEach { assertEquals("$it", Verdict.PASS, verdict(it, guarded = true)) }
+    fun guardedViewModelIsIsolated() = scenarios.forEach { assertEquals("$it", setOf(Verdict.PASS), verdicts(it, guarded = true)) }
 }

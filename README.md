@@ -96,6 +96,12 @@ The technical report shows the verdict for each of the 336 runs. Three of the sc
 
 ## Use it on your own app
 
+The kit is not on Maven Central. Run `./gradlew :testkit:publishToMavenLocal`, add `mavenLocal()` to your repositories and this to your module. Your project needs Kotlin 2.3 or newer.
+
+```kotlin
+testImplementation("com.ahmedsec8.sessionisolation:session-isolation-testkit:0.2.0")
+```
+
 Your state holder must accept its `MutableStateFlow`, its `CoroutineScope` and its data source from outside. Then write a small adapter that only forwards calls:
 
 ```kotlin
@@ -112,15 +118,20 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
     override fun exposedState() = model.state.value
 }
 
-for (scenario in Scenario.entries.filter { !it.needsTwoThreads }) {
-    val trace = SessionIsolationCheck { InboxSubject(it) }.run(scenario)
-    assertEquals(Verdict.PASS, Judge.judge(trace).verdict)
+@Test
+fun inboxIsIsolated() {
+    for (scenario in Scenario.entries.filter { !it.needsTwoThreads }) {
+        for (attempt in 1..scenario.attempts) {
+            val trace = SessionIsolationCheck { InboxSubject(it) }.run(scenario, attempt = attempt)
+            assertEquals("$scenario", Verdict.PASS, Judge.judge(trace).verdict)
+        }
+    }
 }
 ```
 
 Run all 13 scenarios if any session change or state write can happen off the main thread. If none can, run only those with `needsTwoThreads = false`, as above: the others would report a problem the app cannot have.
 
-A complete, tested version is in [`ViewModelIsolationTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt). It runs as a local JVM test, not on a device. [`MessageListSubject`](evidence/src/main/kotlin/com/ahmedsec8/sessionisolation/evidence/MessageListSubject.kt) wires the same judge to a list of messages, where an old entry can hide below correct ones. The kit is not on Maven Central; use `./gradlew :testkit:publishToMavenLocal` or a composite build.
+A complete, tested version is in [`ViewModelIsolationTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt). It runs as a local JVM test, not on a device. [`MessageListSubject`](evidence/src/main/kotlin/com/ahmedsec8/sessionisolation/evidence/MessageListSubject.kt) wires the same judge to a list of messages, where an old entry can hide below correct ones.
 
 ## A report for the client, in the client's language
 
