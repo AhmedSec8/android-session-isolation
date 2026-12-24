@@ -16,9 +16,9 @@
 
 ## جرّبها
 
-**على الهاتف:** ثبّت [session-demo.apk](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/session-demo.apk) واتبع الخطوات الأربع الظاهرة على الشاشة. يعمل التطبيق دون إنترنت، بالعربية والإنجليزية حسب لغة الهاتف.
+**على الهاتف:** ثبّت <code dir="ltr">session-demo.apk</code> من [صفحة آخر إصدار](https://github.com/AhmedSec8/android-session-isolation/releases/latest) واتبع الخطوات الأربع الظاهرة على الشاشة. يعمل التطبيق دون إنترنت، بالعربية والإنجليزية حسب لغة الهاتف.
 
-**في المتصفح:** افتح تقريرًا جاهزًا: [قبل الإصلاح](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-before-fix.html) أو [بعد الإصلاح](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-after-fix.html).
+**في المتصفح:** في الصفحة نفسها تقريران جاهزان، قبل الإصلاح وبعده.
 
 **على الحاسوب،** مع Java 17 أو أحدث:
 
@@ -51,7 +51,7 @@ maven("https://jitpack.io")
 </div>
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.5.0")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:bd71074cfa")
 ```
 
 <div dir="rtl">

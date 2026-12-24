@@ -1,8 +1,8 @@
 name: release
 
+# Start it by hand: Actions, release, Run workflow. The version comes from build.gradle.kts.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,4 +43,5 @@ jobs:
           cp demo-app/build/outputs/apk/debug/demo-app-debug.apk release/session-demo.apk
           cp build/client-reports/*-vulnerable/report.html release/sample-report-before-fix.html
           cp build/client-reports/*-fixed/report.html release/sample-report-after-fix.html
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file .github/release-notes.md
+          version="v$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+          gh release create "$version" release/* --target "$GITHUB_SHA" --title "$version" --notes-file .github/release-notes.md

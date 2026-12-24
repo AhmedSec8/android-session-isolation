@@ -14,9 +14,9 @@ Both pictures come from the UI test of this repository, after the same taps on a
 
 ## Try it
 
-**On a phone.** Install [session-demo.apk](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/session-demo.apk) and follow the four steps on its screen. It works offline, in English and Arabic.
+**On a phone.** Install `session-demo.apk` from the [latest release](https://github.com/AhmedSec8/android-session-isolation/releases/latest) and follow the four steps on its screen. It works offline, in English and Arabic.
 
-**In a browser.** Open a sample report: [before the fix](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-before-fix.html) or [after it](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-after-fix.html).
+**In a browser.** The same page has two sample reports, before the fix and after it.
 
 **On a computer** with Java 17 or newer:
 
@@ -39,7 +39,7 @@ maven("https://jitpack.io")
 and in the module with your ViewModel:
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.5.0")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:bd71074cfa")
 ```
 
 **2. Connect your ViewModel.** Hand it the test's state, scope and data source, and forward three calls:
