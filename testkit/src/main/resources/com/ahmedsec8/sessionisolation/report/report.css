@@ -1,0 +1,52 @@
+:root{--bg:#fbfbfa;--fg:#1c2126;--dim:#5c6670;--line:#d9dde1;--s1:#2f6db5;--s3:#6d55a6;--s2:#e0a526;--s2fg:#2b2005;--empty:#e8ebee;--pass:#1f7a4d;--fail:#b3261e;--inc:#5b5f66;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#15181b;--fg:#e6e9ec;--dim:#9aa5af;--line:#343b42;--s1:#4d8bd6;--s3:#8a72c4;--s2:#e3ae3c;--empty:#2a3036;--pass:#2b8f5d;--fail:#d2453c;--inc:#6b7078;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:clamp(26px,4.5vw,38px);line-height:1.15;margin:0 0 12px;max-width:20ch;text-wrap:balance}
+h2{font-size:22px;margin:56px 0 8px}
+h3{font-size:18px;margin:0 0 4px}
+p{margin:6px 0;max-width:72ch}
+.lead{font-size:18px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 32px;margin:16px 0 0;font-size:14px}
+.meta div{display:flex;gap:8px}.meta dt{color:var(--dim)}.meta dd{margin:0;overflow-wrap:anywhere}
+.scenario>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px 0}
+.scenario h3{margin:0;flex:1 1 300px}
+.scenario>summary::before{content:"+";width:12px;color:var(--dim);font-size:20px;line-height:1}.scenario[open]>summary::before{content:"\2212"}
+.run{margin:20px 0 28px}
+.runhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.runhead code{color:var(--dim)}
+code,.hash,ol{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.run>p{overflow-wrap:anywhere}
+.chip{display:inline-block;padding:2px 9px;border-radius:4px;color:#fff;font:600 13px/1.5 system-ui,sans-serif}
+.chip.pass,.chip.passed{background:var(--pass)}.chip.fail,.chip.failed{background:var(--fail)}.chip.inconclusive,.chip.not_run{background:var(--inc)}
+.mismatch{color:var(--fail);font-weight:600}
+.scroll{overflow-x:auto}
+.timeline{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;align-items:center;margin-top:12px;font-size:13px}
+.timeline .label{color:var(--dim)}
+.lane{position:relative;height:26px}
+.lane:last-child{height:36px}
+.lane span,.lane b,.lane i,.lane small{position:absolute;top:0;height:26px;line-height:26px}
+.lane span{overflow:hidden;white-space:nowrap;padding-left:7px;border-left:1px solid var(--bg)}
+.lane .none{background:var(--empty);color:var(--dim)}.lane .s1{background:var(--s1);color:#fff}.lane .s2{background:var(--s2);color:var(--s2fg)}.lane .s3{background:var(--s3);color:#fff}.lane .framed{padding-left:24px}
+.lane b{top:-3px;height:32px;min-width:8px;border:3px solid var(--fail)}
+.lane i{top:7px;height:0;border-top:2px dashed var(--s1)}
+.lane i::before,.lane i::after{content:"";position:absolute;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--s1)}
+.lane i::before{left:0}.lane i::after{right:0}
+.lane small{font-size:13px;white-space:nowrap}.lane .under{top:12px}.lane .after{top:-6px;margin-left:8px}
+@media(max-width:600px){.timeline{grid-template-columns:1fr;gap:2px}.timeline .label{margin-top:6px}.lane span{padding-left:4px;font-size:12px}}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:14px;margin-top:12px}
+th,td{text-align:left;vertical-align:top;padding:12px 5px 12px 0;border-bottom:1px solid var(--line)}
+thead th{color:var(--dim);font-weight:500}
+tbody th{font-weight:400;width:24%;padding-right:12px}td .chip{padding:2px 5px;font-size:11px}tbody th span{display:block;color:var(--dim)}
+@media(max-width:600px){table{min-width:640px}tbody th{width:170px}td{padding-right:6px}}
+.none{color:var(--dim)}
+.ui{margin:16px 0}.ui ul{margin:6px 0;padding-left:20px;overflow-wrap:anywhere}
+details{border-bottom:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;overflow-wrap:anywhere}
+ol{padding-left:44px;line-height:1.7;overflow-wrap:anywhere}
+.legend{font:15px/1.6 system-ui,sans-serif;padding-left:24px;margin:10px 0}
+li.step{font-weight:600;margin-top:10px;font-family:system-ui,sans-serif;font-size:14px}
+li.bad{color:var(--fail);font-weight:600}
+.hash{color:var(--dim);overflow-wrap:anywhere}
+@media print{details{break-inside:avoid}}

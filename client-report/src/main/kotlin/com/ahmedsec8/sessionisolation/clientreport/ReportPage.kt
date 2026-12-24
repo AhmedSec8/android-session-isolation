@@ -1,0 +1,412 @@
+package com.ahmedsec8.sessionisolation.clientreport
+
+import com.ahmedsec8.sessionisolation.ScreenDevice
+import com.ahmedsec8.sessionisolation.Verdict
+import java.util.Locale
+
+/** Text that is already safe to put into the page. */
+internal class Html(val markup: String) {
+    override fun toString(): String = markup
+}
+
+internal fun escaped(text: String): Html = Html(
+    buildString(text.length) {
+        for (char in text) when (char) {
+            '&' -> append("&amp;")
+            '<' -> append("&lt;")
+            '>' -> append("&gt;")
+            '"' -> append("&quot;")
+            '\'' -> append("&#39;")
+            else -> append(char)
+        }
+    },
+)
+
+/** What was proven, and at which step of the recording, for [ReportCheck]. */
+internal fun differencesFact(observation: Observation): String = observation.differences.joinToString(" ") { "${it.kind}@${it.step}" }
+
+/** One line of the retest table as a fact, for [ReportCheck]. */
+internal fun retestFact(case: RetestCase): String =
+    "${case.caseId}/${case.attemptId}/${case.layer}/${case.adapter}: ${case.before} to ${case.after}"
+
+/** A name, number, time or path. Keeps its own direction inside Arabic text, and is exempt from the language check. */
+internal fun isolated(text: Any): Html {
+    val short = if ("$text".length <= 16) " class=\"short\"" else ""
+    return Html("<bdi dir=\"ltr\"$short>${escaped("$text")}</bdi>")
+}
+
+/**
+ * Renders one language. Everything shown comes from [record]; every sentence comes from [texts].
+ *
+ * The markup is also well-formed XML, so [ReportCheck] can read the finished page back.
+ */
+internal class ReportPage(
+    private val record: RunRecord,
+    private val texts: Dictionary,
+    private val lostFiles: Set<String>,
+    private val otherLanguage: Language?,
+    /** Pictures are embedded as well as linked, so a page that is sent on its own still shows them. */
+    private val embedded: (Attachment) -> String?,
+) {
+    private val files = record.attachments.associateBy { it.id }
+    private val state = LayerSummary(record, Layer.STATE)
+    private val screen = LayerSummary(record, Layer.SCREEN)
+    private val screenOnly = record.observations.none { it.layer == Layer.STATE && it.verdict != Verdict.NOT_RUN }
+
+    fun render(): String = buildString {
+        val language = texts.language
+        append("<!DOCTYPE html>\n<html lang=\"${language.code}\" dir=\"${language.direction}\"><head><meta charset=\"utf-8\" />")
+        append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />")
+        append("<title>${t("title")}</title><style>${stylesheet()}</style></head><body><main>")
+        header()
+        timelines()
+        cases()
+        secondAdapter()
+        retest()
+        comparison()
+        additional()
+        limits()
+        aboutTheRun()
+        append("</main><script>addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>{d.open=true}))</script>")
+        append("</body></html>\n")
+    }
+
+    // --- Sections ----------------------------------------------------------------------------------------------------
+
+    private fun StringBuilder.header() {
+        append("<header>")
+        otherLanguage?.let { append("<p class=\"other\"><a href=\"${it.fileName}\">${t("other_language")}</a></p>") }
+        append("<h1>${t("h1")}</h1><div class=\"answers\">")
+        for (summary in listOf(state, screen)) {
+            append("<section class=\"answer\" data-answer=\"${summary.layer}\"><h2>${t("layer.${summary.layer}")} ${chip(summary.verdict)}</h2>")
+            append("<p class=\"lead\">${t("answer.${summary.layer}.${summary.answer}")}</p>")
+            append("<p data-passed=\"${summary.passed}\" data-planned=\"${summary.planned.size}\">")
+            append("${t("count", isolated(summary.passed), isolated(summary.planned.size))}</p>")
+            if (summary.furtherChecks > 0) {
+                append("<p class=\"dim\" data-further-passed=\"${summary.furtherPassed}\" data-further=\"${summary.furtherChecks}\">")
+                append("${t("count.further", isolated(summary.furtherPassed), isolated(summary.furtherChecks))}</p>")
+            }
+            append("</section>")
+        }
+        append("</div><dl class=\"facts\">")
+        fact("next.heading", t("next.${nextStep()}"))
+        val lost = lostFiles.mapNotNull { files[it]?.path }
+        fact(
+            "package.heading",
+            if (lost.isEmpty()) t("package.COMPLETE") else t("package.INCOMPLETE", Html(lost.joinToString(" ") { isolated(it).markup })),
+        )
+        append("</dl></header>")
+    }
+
+    /** The worse layer decides. A layer that never ran is a gap of its own, even if the other one passed. */
+    private fun nextStep(): String = listOf(state, screen).mapNotNull { it.worstFailure }.ifEmpty { null }
+        ?.let { failures -> if (failures.any { it.reasonCode in LayerSummary.FROM_ENDED_SESSIONS }) "FAIL_DATA" else "FAIL_FUNCTION" }
+        ?: "INCONCLUSIVE".takeIf { state.hasGaps || screen.hasGaps }
+        ?: listOf(state, screen).firstOrNull { it.verdict == Verdict.NOT_RUN }?.answer
+        ?: "PASS"
+
+    private fun StringBuilder.timelines() {
+        val own = record.observations.filter { it.role != Role.COMPARISON && it.timeline != null }
+        val planned = own.filter { it.role == Role.PRODUCT && it.adapter == record.mainAdapter }
+        val subject = planned.firstOrNull { it.verdict == Verdict.FAIL } ?: own.firstOrNull { it.verdict == Verdict.FAIL }
+            ?: planned.firstOrNull() ?: return
+        append("<section><h2>${t("timeline.heading")}</h2><h3>${timelineTitle(subject)}</h3><p>${t("timeline.help")}</p>")
+        own.filter { it.caseId == subject.caseId && it.attemptId == subject.attemptId && it.adapter == subject.adapter }.forEach { timeline(it) }
+        append("<p class=\"dim\">${t("session.help")}</p></section>")
+    }
+
+    private fun timelineTitle(subject: Observation): Html {
+        if (subject.role == Role.ADDITIONAL) return t("extra.${subject.caseId}.title")
+        val title = t("timeline.case", isolated(subject.caseId), t("case.${subject.caseId}.title"))
+        return if (subject.adapter == record.mainAdapter) title else Html("$title${t("comma")} ${adapter(subject.adapter)}")
+    }
+
+    private fun StringBuilder.timeline(observation: Observation) {
+        val timeline = observation.timeline ?: return
+        fun place(from: Int, until: Int) = String.format(
+            Locale.ROOT, "inset-inline-start:%.2f%%;inline-size:%.2f%%",
+            100.0 * (from - 1) / timeline.steps, 100.0 * (until - from) / timeline.steps,
+        )
+        append("<figure><figcaption>${t("layer.${observation.layer}")} ${chip(observation.verdict)}</figcaption><div class=\"lanes\">")
+        for (lane in timeline.lanes) {
+            append("<div class=\"lane-name\">${t("lane.${lane.name}")}</div><div class=\"lane\">")
+            for (segment in lane.segments) {
+                val session = segment.session
+                val style = if (session == null) "none" else "person-${session.first().lowercase()}${if (session.endsWith("1")) "" else " later"}"
+                val text = session?.let(::isolated) ?: t(if (lane.name == LaneName.SIGNED_IN) "lane.nobody" else "lane.empty")
+                val share = (segment.until - segment.from).toDouble() / timeline.steps
+                val fits = share >= if (session == null) 0.12 else 0.06
+                // The frame around the first difference would cover the name in the bar.
+                val framed = if (lane.name != LaneName.SIGNED_IN && observation.firstDifference?.step == segment.from) " framed" else ""
+                append("<span class=\"$style$framed\" style=\"${place(segment.from, segment.until)}\">${if (fits) text else ""}</span>")
+            }
+            val difference = observation.firstDifference
+            if (lane.name != LaneName.SIGNED_IN && difference != null) {
+                append("<b style=\"${place(difference.step, difference.step + 1)}\"></b>")
+            }
+            append("</div>")
+        }
+        append("</div><ol class=\"marks\">")
+        timeline.marks.forEach { mark ->
+            val session = mark.session
+            append("<li>${if (session == null) t("mark.${mark.code}") else t("mark.${mark.code}", isolated(session))}</li>")
+        }
+        append("</ol></figure>")
+    }
+
+    private fun StringBuilder.cases() {
+        append("<section><h2>${t("cases.heading")}</h2>")
+        for (caseId in PLANNED_CASES) {
+            val observations = record.observations
+                .filter { it.role == Role.PRODUCT && it.adapter == record.mainAdapter && it.caseId == caseId }
+            val worst = listOfNotNull(state.verdicts[caseId], screen.verdicts[caseId]).any { it == Verdict.FAIL }
+            append("<details class=\"case\"${if (worst) " open=\"open\"" else ""}><summary><h3>${isolated(caseId)} ${t("case.$caseId.title")}</h3><span class=\"chips\">")
+            for (summary in listOf(state, screen)) {
+                summary.verdicts[caseId]?.let { append("<span>${t("layer.${summary.layer}")} ${chip(it)}</span>") }
+            }
+            append("</span></summary><dl class=\"facts\">")
+            fact("case.steps", Html("<ol>" + texts.list("case.$caseId.step").joinToString("") { "<li>${fill(it)}</li>" } + "</ol>"))
+            fact("case.expected", t("case.$caseId.expected"))
+            append("</dl>")
+            observations.forEach { observation(it) }
+            append("</details>")
+        }
+        append("</section>")
+    }
+
+    private fun StringBuilder.observation(observation: Observation) {
+        append("<section class=\"observation\" ${attributes(observation)}><h4>${t("layer.${observation.layer}")}")
+        if (record.observations.count { it.role == observation.role && it.caseId == observation.caseId && it.layer == observation.layer && it.adapter == observation.adapter } > 1) {
+            append("${t("comma")} ${t("case.attempt", isolated(observation.attemptId.substringAfter('-')))}")
+        }
+        append(" ${chip(observation.verdict)}</h4><dl class=\"facts\">")
+        fact("case.observed", Html("<span data-observed=\"\">${observed(observation)}</span>"))
+        if (observation.verdict == Verdict.FAIL) failure(observation) else fact("case.recommendation", t("recommendation.${observation.verdict}"))
+        fact("case.evidence", evidence(observation))
+        append("</dl></section>")
+    }
+
+    private fun StringBuilder.failure(observation: Observation) {
+        observation.firstDifference?.let {
+            val text = t("case.first.${observation.layer}", isolated(it.step), isolated(it.value))
+            fact("case.first", Html("<span data-first=\"\">$text</span>"))
+        }
+        if (observation.missing.isNotEmpty()) fact("case.missing", missing(observation))
+        fact("case.impact", Html(observation.differences.joinToString(" ") { impact(it.kind, observation.layer).markup }))
+        val priority = priorityOf(observation.reasonCode)
+        fact("case.priority", Html("${t("priority.$priority")} (${t("priority_reason.$priority")})"))
+        fact("case.recommendation", t("recommendation.${observation.reasonCode}"))
+    }
+
+    private fun impact(code: String, layer: Layer): Html {
+        val specific = "impact.$code.$layer"
+        return t(if (specific in texts.keys) specific else "impact.$code")
+    }
+
+    private fun observed(observation: Observation): Html = when (observation.verdict) {
+        Verdict.PASS -> {
+            val specific = "ok.${observation.layer}.${observation.caseId}"
+            t(if (specific in texts.keys) specific else "ok.${observation.layer}")
+        }
+        Verdict.FAIL -> Html(
+            observation.differences.joinToString(" ") {
+                t("fail.${observation.layer}.${it.kind}", isolated(it.ownerSession ?: "-"), isolated(it.activeSession ?: "-")).markup
+            },
+        )
+        Verdict.INCONCLUSIVE, Verdict.NOT_RUN -> missing(observation)
+    }
+
+    private fun missing(observation: Observation): Html =
+        Html(observation.missing.ifEmpty { listOf(observation.reasonCode) }.joinToString(" ") { t("missing.$it").markup })
+
+    private fun evidence(observation: Observation): Html {
+        val attached = observation.evidence.mapNotNull(files::get)
+        if (attached.isEmpty()) return t("case.evidence.none")
+        val (pictures, documents) = attached.partition { it.kind == AttachmentKind.SCREENSHOT }
+        return Html(
+            buildString {
+                for (file in documents) append("<p>${linked(file, t("evidence.${file.kind}"))}</p>")
+                if (pictures.isNotEmpty()) {
+                    append("<div class=\"pictures\">")
+                    pictures.forEach { append(picture(it)) }
+                    append("</div>")
+                    pictures.firstNotNullOfOrNull { it.uiLocale }
+                        ?.let { append("<p class=\"dim\">${t("evidence.image.language", isolated(it))}</p>") }
+                }
+            },
+        )
+    }
+
+    private fun linked(file: Attachment, content: Html): String =
+        if (file.id in lostFiles) t("evidence.lost", isolated(file.path)).markup
+        else "<a href=\"${escaped(file.path)}\">$content</a>"
+
+    private fun picture(file: Attachment): String {
+        val moment = t("checkpoint.${checkNotNull(file.checkpoint) { "${file.id} has no checkpoint" }}")
+        val source = embedded(file)
+        if (file.id in lostFiles || source == null) return "<figure class=\"lost\">${t("evidence.lost", isolated(file.path))}</figure>"
+        val alt = texts["evidence.image.alt"].replace("{0}", texts["checkpoint.${file.checkpoint}"])
+        val image = Html("<img src=\"$source\" alt=\"${escaped(alt)}\" />")
+        return "<figure>${linked(file, image)}<figcaption>$moment</figcaption></figure>"
+    }
+
+    private fun StringBuilder.secondAdapter() {
+        val others = record.observations.filter { it.role == Role.PRODUCT && it.adapter != record.mainAdapter }
+        if (others.isEmpty()) return
+        append("<section><h2>${t("adapter.heading")}</h2><p>${t("adapter.intro")}</p>")
+        resultList(others) { Html("${isolated(it.caseId)} ${adapter(it.adapter)}") }
+        append("</section>")
+    }
+
+    private fun StringBuilder.additional() {
+        val extra = record.observations.filter { it.role == Role.ADDITIONAL }
+        if (extra.isEmpty()) return
+        append("<section><h2>${t("additional.heading")}</h2><p>${t("additional.intro")}</p>")
+        resultList(extra) { t("extra.${it.caseId}.title") }
+        append("</section>")
+    }
+
+    private fun StringBuilder.comparison() {
+        val broken = record.observations.filter { it.role == Role.COMPARISON }
+        if (broken.isEmpty()) return
+        append("<section class=\"comparison\"><h2>${t("comparison.heading")}</h2><p>${t("comparison.intro")}</p>")
+        resultList(broken) { Html("${isolated(it.caseId)} ${adapter(it.adapter)}${t("comma")} ${t("layer.${it.layer}")}") }
+        record.toolChecks?.let {
+            append("<h3>${t("tool.heading")}</h3><p>${t("tool.text", isolated(it.asPredicted), isolated(it.total))}</p>")
+        }
+        append("</section>")
+    }
+
+    private fun StringBuilder.resultList(observations: List<Observation>, name: (Observation) -> Html) {
+        append("<ul class=\"results\">")
+        for (observation in observations) {
+            append("<li ${attributes(observation)}><div>${chip(observation.verdict)} <b>${name(observation)}</b></div>")
+            append("<p data-observed=\"\">${observed(observation)}</p>")
+            if (observation.verdict == Verdict.FAIL && observation.role != Role.COMPARISON) {
+                append("<dl class=\"facts\">")
+                failure(observation)
+                append("</dl>")
+            }
+            val file = observation.evidence.mapNotNull(files::get)
+            val last = file.lastOrNull { it.kind == AttachmentKind.SCREENSHOT }
+            append("<details><summary>${t("case.evidence")}</summary>")
+            file.filter { it.kind != AttachmentKind.SCREENSHOT }.forEach { append("<p>${linked(it, t("evidence.${it.kind}"))}</p>") }
+            if (last != null) append("<div class=\"pictures\">${picture(last)}</div>")
+            append("</details></li>")
+        }
+        append("</ul>")
+    }
+
+    private fun StringBuilder.retest() {
+        val earlier = record.retestOf ?: return
+        append("<section><h2>${t("retest.heading")}</h2><p>${t("retest.intro", isolated(earlier.runId), variant(earlier.build.variant))}</p>")
+        if (!earlier.sameContract) {
+            append("<p>${t("retest.other_contract")}</p></section>")
+            return
+        }
+        append("<table><thead><tr><th>${t("retest.case")}</th><th>${t("retest.before")}</th><th>${t("retest.after")}</th><th>${t("retest.change")}</th></tr></thead><tbody>")
+        for (case in earlier.cases.sortedWith(compareBy({ it.adapter != record.mainAdapter }, { it.layer }, { it.attemptId }))) {
+            val where = if (case.adapter == record.mainAdapter) "" else "${t("comma")} ${adapter(case.adapter)}"
+            append("<tr data-retest=\"${escaped(retestFact(case))}\"><th scope=\"row\">${isolated(case.attemptId)} ${t("layer.${case.layer}")}$where</th>")
+            append("<td>${chip(case.before)}</td><td>${chip(case.after)}</td><td>${t("retest.${changeOf(case)}")}</td></tr>")
+        }
+        append("</tbody></table>")
+        if (record.build.variant != earlier.build.variant) append("<p class=\"dim\">${t("retest.demo")}</p>")
+        append("</section>")
+    }
+
+    private fun changeOf(case: RetestCase): String = when {
+        case.before == Verdict.FAIL && case.after == Verdict.PASS -> "FIXED"
+        case.before == Verdict.FAIL && case.after == Verdict.FAIL -> "STILL_FAILING"
+        case.before == Verdict.PASS && case.after == Verdict.FAIL -> "NEW_FAILURE"
+        case.before == case.after -> "UNCHANGED"
+        else -> "OTHER"
+    }
+
+    private fun StringBuilder.limits() {
+        append("<section><h2>${t("limits.heading")}</h2><ul>")
+        if (screenOnly) {
+            append("<li>${t("limits.screen_only")}</li><li>${t("limits.screen_only.accounts")}</li>")
+        } else {
+            append("<li>${t("limits.data")}</li><li>${t("limits.state")}</li>")
+        }
+        if (screen.answer != "NOT_RUN") append("<li>${t("limits.screen")}</li>")
+        texts.list("limits").forEach { append("<li>${fill(it)}</li>") }
+        append("</ul></section>")
+        if (record.notes.isEmpty()) return
+        append("<section><h2>${t("notes.heading")}</h2>")
+        for (note in record.notes) {
+            val text = when (texts.language) {
+                Language.ARABIC -> note.ar
+                Language.ENGLISH -> note.en
+            }
+            append("<p>${escaped(text ?: throw MissingTranslation("notes", texts.language))}</p>")
+        }
+        append("</section>")
+    }
+
+    private fun StringBuilder.aboutTheRun() {
+        val build = record.build
+        append("<section><h2>${t("meta.heading")}</h2><dl class=\"facts\">")
+        fact("meta.project", isolated(record.project))
+        fact("meta.build", Html("${isolated(build.version)} ${variant(build.variant)}"))
+        val dirty = if (build.uncommittedChanges == true) " ${t("meta.revision.dirty")}" else ""
+        fact("meta.revision", Html("${build.revision?.let(::isolated) ?: t("meta.revision.none")}$dirty"))
+        fact("meta.run", isolated(record.runId))
+        fact("meta.time", isolated(record.startedAt))
+        fact("meta.zone", isolated(record.timeZone))
+        fact("meta.environment", isolated(record.environment))
+        val devices = record.devices.map(::device)
+        fact("meta.device", if (devices.isEmpty()) t("meta.device.none") else Html(devices.joinToString("<br />")))
+        fact("meta.contract", isolated(record.contractVersion))
+        append("</dl>")
+        record.repeatCommand?.let { command ->
+            append("<h2>${t("repeat.heading")}</h2>")
+            for ((key, option) in listOf("repeat.state" to "", "repeat.device" to " -Pdevice")) {
+                append("<p>${t(key)}</p><pre dir=\"ltr\"><bdi>${escaped(command)} -Planguage=${texts.language.code}$option</bdi></pre>")
+            }
+        }
+        append("</section>")
+    }
+
+    private fun device(device: ScreenDevice): String = t(
+        "device.text",
+        isolated(listOf(device.manufacturer, device.model).filter { it != "unknown" }.joinToString(" ")), isolated(device.android),
+        t(if (device.emulator) "device.emulator" else "device.physical"), isolated(device.locale),
+    ).markup
+
+    // --- Building blocks ---------------------------------------------------------------------------------------------
+
+    /** What [ReportCheck] reads back. Codes, never translated words. */
+    private fun attributes(observation: Observation): String = buildString {
+        append("data-key=\"${escaped(observation.key)}\" data-role=\"${observation.role}\" data-verdict=\"${observation.verdict}\" ")
+        append("data-reason=\"${observation.reasonCode}\" data-differences=\"${differencesFact(observation)}\" ")
+        append("data-value=\"${escaped(observation.firstDifference?.value ?: "")}\" data-evidence=\"${escaped(observation.evidence.joinToString(" "))}\"")
+    }
+
+    private fun chip(verdict: Verdict) = "<span class=\"verdict $verdict\" data-chip=\"$verdict\">${t("verdict.$verdict")}</span>"
+
+    private fun variant(name: String): Html = if ("variant.$name" in texts.keys) t("variant.$name") else isolated(name)
+
+    private fun adapter(name: String): Html = if ("adapter.$name" in texts.keys) t("adapter.$name") else isolated(name)
+
+    private fun StringBuilder.fact(key: String, value: Html) {
+        append("<div><dt>${t(key)}</dt><dd>$value</dd></div>")
+    }
+
+    private fun t(key: String, vararg values: Html): Html = fill(texts[key], *values)
+
+    /** The dictionary's text is escaped first, so only [values] can bring markup in, and those are safe already. */
+    private fun fill(text: String, vararg values: Html): Html {
+        val placeholders = values.withIndex().associate { "${it.index}" to it.value } +
+            listOf("A1", "A2", "B1").associateWith(::isolated)
+        return Html(PLACEHOLDER.replace(escaped(text).markup) { match -> placeholders[match.groupValues[1]]?.markup ?: match.value })
+    }
+
+    private fun stylesheet(): String =
+        checkNotNull(ReportPage::class.java.getResource("/client-report/report.css")) { "report.css is missing" }.readText()
+
+    private companion object {
+        val PLACEHOLDER = Regex("\\{(\\w+)\\}")
+    }
+}

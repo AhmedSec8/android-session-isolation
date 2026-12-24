@@ -1,0 +1,505 @@
+package com.ahmedsec8.sessionisolation
+
+import com.ahmedsec8.sessionisolation.TraceEvent.AppFailure
+import com.ahmedsec8.sessionisolation.TraceEvent.Checkpoint
+import com.ahmedsec8.sessionisolation.TraceEvent.RecordingClosed
+import com.ahmedsec8.sessionisolation.TraceEvent.WindowClosed
+import com.ahmedsec8.sessionisolation.TraceEvent.WindowOpened
+import com.ahmedsec8.sessionisolation.TraceEvent.WorkChecked
+import com.ahmedsec8.sessionisolation.TraceEvent.SessionEnded
+import com.ahmedsec8.sessionisolation.TraceEvent.SessionStarted
+import com.ahmedsec8.sessionisolation.TraceEvent.SignOutPaused
+import com.ahmedsec8.sessionisolation.TraceEvent.SignOutResumed
+import com.ahmedsec8.sessionisolation.TraceEvent.SignOutStarted
+import com.ahmedsec8.sessionisolation.TraceEvent.Step
+import com.ahmedsec8.sessionisolation.TraceEvent.SwitchAttempted
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Drives an app's session code through one [Scenario] and returns what was observed.
+ *
+ * There are no sleeps: time is virtual and every response waits behind an explicit gate. The driver assigns its own
+ * session numbers, so nothing in the trace relies on the app's idea of who is signed in.
+ *
+ * Runs in local JVM tests, not on a device: the two-thread scenarios ask the JVM who owns a lock.
+ *
+ * @param settleBudget virtual time the app gets to react to each step.
+ */
+public class SessionIsolationCheck<S : Any>(
+    private val settleBudget: Duration = 30.seconds,
+    private val factory: SubjectFactory<S>,
+) {
+    /** @param attempt which ordering to use, from 1 to [Scenario.attempts]. */
+    public fun run(
+        scenario: Scenario,
+        delivery: DeliveryMode = DeliveryMode.SURVIVES_CANCELLATION,
+        attempt: Int = 1,
+    ): Trace {
+        require(attempt in 1..scenario.attempts) { "$scenario has ${scenario.attempts} attempt(s), not $attempt" }
+        return ScenarioRun(scenario, delivery, attempt, settleBudget, factory).execute()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private class ScenarioRun<S : Any>(
+    private val scenario: Scenario,
+    private val delivery: DeliveryMode,
+    private val attempt: Int,
+    private val settleBudget: Duration,
+    factory: SubjectFactory<S>,
+) : TestEnvironment<S> {
+    private val recorder = TraceRecorder()
+    private val scheduler = TestCoroutineScheduler()
+    private val job = SupervisorJob()
+
+    override val dispatcher: CoroutineDispatcher = StandardTestDispatcher(scheduler)
+    override val scope: CoroutineScope =
+        CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, failure -> recordFailure(failure) })
+    override val backend: ControlledBackend = ControlledBackend(recorder, delivery, job)
+
+    private lateinit var written: CountedStateFlow<S>
+    private lateinit var state: RecordingStateFlow<S>
+    private lateinit var look: (S) -> Shown
+    private val subject: SessionSubject<S> = factory.create(this)
+    private var held: List<Int> = emptyList()
+
+    @Volatile
+    private var session = 0
+
+    /** Coroutines the app may keep for as long as it lives or a session lasts, such as collectors. They are trusted. */
+    private var longLived: Set<Job> = emptySet()
+
+    init {
+        check(::state.isInitialized) { "The subject must publish through TestEnvironment.stateFlow()" }
+    }
+
+    override fun stateFlow(
+        initial: S,
+        isWaiting: ((S) -> Boolean)?,
+        showsError: ((S) -> Boolean)?,
+        render: (S) -> String,
+    ): MutableStateFlow<S> {
+        check(!::state.isInitialized) { "TestEnvironment.stateFlow() may be called once per subject" }
+        look = { Shown(render(it), isWaiting?.invoke(it), showsError?.invoke(it)) }
+        written = CountedStateFlow(MutableStateFlow(initial))
+        state = RecordingStateFlow(written, recorder, look)
+        return state
+    }
+
+    fun execute(): Trace {
+        try {
+            openFirstSession()
+            play()
+            backend.recordHandlerStates()
+            checkWork()
+        } catch (failure: Exception) {
+            recordFailure(failure)
+        }
+        val entries = recorder.atomically {
+            recorder.record(RecordingClosed(written.writes))
+            recorder.snapshot()
+        }
+        job.cancel()
+        return Trace(scenario, delivery, entries, attempt)
+    }
+
+    private fun play() {
+        if (scenario == Scenario.SINGLE_SESSION) return failAndRecover()
+        holdRefresh()
+        when (scenario) {
+            Scenario.AFTER_NEXT_LOAD, Scenario.SAME_USER_AFTER_LOAD, Scenario.OLD_REQUEST_FAILS -> {
+                signOut()
+                openSession(nextUser)
+                load("The next session loads its data")
+                deliverOldResponses(failing = scenario == Scenario.OLD_REQUEST_FAILS)
+                leaveAlone()
+            }
+            Scenario.BEFORE_NEXT_LOAD, Scenario.SAME_USER_BEFORE_LOAD -> {
+                signOut()
+                openSession(nextUser)
+                deliverOldResponses()
+                leaveAlone()
+            }
+            Scenario.NEXT_LOAD_PENDING -> {
+                signOut()
+                openSession(nextUser)
+                step("The next session asks for its data; the backend has not answered yet")
+                subject.requestData()
+                settle()
+                checkpoint()
+                deliverOldResponses()
+                step("The next session gets its answer")
+                answerEverythingExceptHeld()
+                checkpoint()
+                leaveAlone()
+            }
+            Scenario.WHILE_SIGNED_OUT -> {
+                signOut()
+                deliverOldResponses()
+                leaveAlone()
+                openSession(nextUser)
+            }
+            Scenario.RAPID_SWITCHES -> {
+                signOut()
+                openSession(OTHER_USER)
+                holdRefresh()
+                signOut()
+                openSession(FIRST_USER)
+                load("The third session loads its data")
+                if (attempt == 2) held = held.reversed()
+                deliverOldResponses()
+                leaveAlone()
+            }
+            Scenario.UPDATE_BEFORE_SIGN_OUT -> {
+                step("The response arrives while its session is still active")
+                held = emptyList()
+                answerEverythingExceptHeld()
+                checkpoint()
+                return signOut()
+            }
+            Scenario.DURING_RESPONSE_WRITE -> switchDuringResponseWrite()
+            Scenario.BEFORE_SIGN_OUT_WRITE -> respondDuringSignOut(PausePoint.BEFORE_WRITE)
+            Scenario.AFTER_SIGN_OUT_WRITE -> respondDuringSignOut(PausePoint.AFTER_WRITE)
+            Scenario.SINGLE_SESSION -> error("Handled above")
+        }
+        load("The current session loads again, to bring out anything the old response left behind")
+    }
+
+    /** Ends with session 1 showing its own data. */
+    private fun openFirstSession() {
+        step("$FIRST_USER signs in (session $FIRST)")
+        startSession(FIRST, FIRST_USER)
+        settle()
+        longLived = runningCoroutines().onTestDispatcher()
+        checkpoint()
+        load("Session $FIRST loads its data")
+    }
+
+    private fun holdRefresh() {
+        step("Session $session asks for its data; the backend holds the response")
+        subject.requestData()
+        settle()
+        held = backend.unreleased()
+    }
+
+    private fun failAndRecover() {
+        step("The same session asks again; every answer is an error until the app stops trying")
+        subject.requestData()
+        settle()
+        checkpoint()
+        repeat(MAX_FOLLOW_UPS) {
+            if (backend.unreleased().isEmpty() && unfinishedWork().isEmpty()) return@repeat
+            backend.unreleased().forEach { backend.release(it, failing = true) }
+            settle()
+        }
+        checkWork()
+        checkpoint()
+
+        step("The same session tries again and succeeds")
+        subject.requestData()
+        settle()
+        checkpoint()
+        answerEverythingExceptHeld()
+        checkpoint()
+    }
+
+    private fun signOut() {
+        step("The user of session $session signs out")
+        recorder.record(SignOutStarted(session))
+        subject.signOut()
+        finishSignOut()
+    }
+
+    private fun finishSignOut() {
+        settle()
+        recorder.record(SessionEnded(session))
+        checkpoint()
+    }
+
+    private fun openSession(user: String) {
+        step("$user signs in (session ${session + 1})")
+        val runningBefore = runningCoroutines()
+        startSession(session + 1, user)
+        longLived += (runningCoroutines() - runningBefore).onTestDispatcher()
+        settle()
+        checkpoint()
+    }
+
+    private fun startSession(generation: Int, user: String) {
+        val login = SyntheticLogin(user, token = "synthetic-token-$generation")
+        session = generation
+        backend.register(login, generation)
+        recorder.registerUser(user)
+        recorder.record(SessionStarted(generation, user))
+        subject.signIn(login)
+    }
+
+    private fun load(description: String) {
+        step(description)
+        subject.requestData()
+        settle()
+        checkpoint()
+        answerEverythingExceptHeld()
+        checkpoint()
+    }
+
+    /** Releases the held responses, one after the other, while nothing else is going on. */
+    private fun deliverOldResponses(failing: Boolean = false) {
+        step(if (failing) "The held request of an ended session fails" else "Held responses of ended sessions arrive")
+        val active = if (scenario == Scenario.WHILE_SIGNED_OUT) null else session
+        val late = held
+        held = emptyList()
+        for (request in late) {
+            arrive { backend.release(request, failing) }
+            repeat(MAX_FOLLOW_UPS) {
+                val followUps = backend.unreleasedExceptOf(active) - late.toSet()
+                if (followUps.isNotEmpty()) arrive { followUps.forEach { backend.release(it) } }
+            }
+        }
+        checkpoint()
+    }
+
+    /**
+     * No virtual time passes while an old answer arrives, so none of the app's timers can fire. Whatever changes in that
+     * window was changed by the answer, whether or not its marker can be recognised.
+     */
+    private fun arrive(release: () -> Unit) {
+        window(WindowKind.OLD_RESPONSE) {
+            release()
+            scheduler.runCurrent()
+        }
+        window(WindowKind.IDLE) { settle() }
+    }
+
+    /** Long enough to meet most of what an app does by itself every few minutes. */
+    private fun leaveAlone() {
+        step("Nothing happens for a long while")
+        window(WindowKind.IDLE) { repeat(QUIET_STEPS) { settle() } }
+    }
+
+    private fun window(kind: WindowKind, block: () -> Unit) {
+        recorder.record(WindowOpened(kind))
+        block()
+        recorder.record(WindowClosed(kind))
+    }
+
+    /** For the two-thread scenarios: releases the held response, answers whatever it leads to, then calls [onceHandled]. */
+    private fun deliverHeldResponse(onceHandled: (finished: Boolean) -> Unit) {
+        val late = held
+        held = emptyList()
+        late.forEach { backend.release(it) }
+        settle()
+        answerEverythingExceptHeld()
+        onceHandled(backend.handlersFinished(late) && unfinishedWork().isEmpty())
+        settle()
+        checkpoint()
+    }
+
+    /** Answers follow-up requests too, whichever session's token they carry. A polling app would ask forever. */
+    private fun answerEverythingExceptHeld() = answerRepeatedly { backend.unreleased() - held.toSet() }
+
+    private fun answerRepeatedly(unanswered: () -> List<Int>) {
+        repeat(MAX_FOLLOW_UPS) {
+            val waiting = unanswered()
+            if (waiting.isEmpty()) return
+            waiting.forEach { backend.release(it) }
+            settle()
+        }
+    }
+
+    private fun switchDuringResponseWrite() {
+        val firstHeld = held.minOrNull() ?: Int.MAX_VALUE
+        val switch = SessionSwitch()
+
+        step("The held response arrives; the session switches just before it is written")
+        state.beforeWrite = { text ->
+            // The held response may lead to another request, and only the last answer may be written.
+            if (backend.markersSince(firstHeld, FIRST).any { it in text }) {
+                state.beforeWrite = null
+                recorder.record(SwitchAttempted(switch.overtakeCaller()))
+            }
+        }
+        deliverHeldResponse { switch.join() }
+        if (state.beforeWrite != null) {
+            state.beforeWrite = null
+            recorder.record(SwitchAttempted(SwitchOutcome.NOT_REACHED))
+        }
+        complete(switch)
+    }
+
+    private fun respondDuringSignOut(point: PausePoint) {
+        val switch = SessionSwitch()
+        val pause = SignOutPause(point, responding = Thread.currentThread(), signingOut = switch.thread)
+        val stopAtClearing = { text: String -> if (recorder.markersIn(text).isEmpty()) pause.stopOnce() }
+
+        step("The user signs out; the held response arrives in the middle of it")
+        when (point) {
+            PausePoint.BEFORE_WRITE -> state.beforeWrite = stopAtClearing
+            PausePoint.AFTER_WRITE -> state.afterWrite = stopAtClearing
+        }
+        switch.start()
+        waitFor { pause.reached || !switch.thread.isAlive }
+        deliverHeldResponse { finished ->
+            pause.end(if (finished) ResumeReason.RESPONSE_SETTLED else ResumeReason.UNRESOLVED)
+            switch.join()
+        }
+        state.beforeWrite = null
+        state.afterWrite = null
+        complete(switch)
+    }
+
+    /** Does on this thread whatever part of the session switch the second thread could not do. */
+    private fun complete(switch: SessionSwitch) {
+        switch.join()
+        if (!switch.called) signOut() else if (!switch.ended) finishSignOut()
+        if (!switch.nextStarted) openSession(nextUser)
+    }
+
+    private fun checkpoint() {
+        val exposed = subject.exposedState()
+        val shown = look(exposed)
+        recorder.record(
+            Checkpoint(shown.text, recorder.markersIn(shown.text), matchesTrace = exposed == state.value, shown.waiting, shown.error),
+        )
+    }
+
+    private fun checkWork() = recorder.record(WorkChecked(unfinishedWork().size))
+
+    private fun settle() {
+        scheduler.advanceTimeBy(settleBudget)
+        scheduler.runCurrent()
+    }
+
+    private fun runningCoroutines(): Set<Job> {
+        fun Job.descendants(): Sequence<Job> = children.flatMap { sequenceOf(it) + it.descendants() }
+        // A bare Job or SupervisorJob is a container, not work.
+        return job.descendants().filter { it is CoroutineScope && !it.isCompleted }.toSet()
+    }
+
+    private fun unfinishedWork(): Set<Job> = runningCoroutines() - longLived
+
+    /** Work on any other dispatcher runs in real time and cannot be trusted to be idle. */
+    private fun Set<Job>.onTestDispatcher(): Set<Job> =
+        filter { (it as CoroutineScope).coroutineContext[ContinuationInterceptor] === dispatcher }.toSet()
+
+    private fun step(description: String) = recorder.record(Step(description))
+
+    private fun recordFailure(failure: Throwable) =
+        recorder.record(AppFailure("${failure::class.simpleName}: ${failure.message}"))
+
+    private val nextUser: String = when (scenario) {
+        Scenario.SAME_USER_AFTER_LOAD, Scenario.SAME_USER_BEFORE_LOAD -> FIRST_USER
+        else -> OTHER_USER
+    }
+
+    /** Signs out, and in again if sign-out took effect, on a second thread. */
+    private inner class SessionSwitch {
+        @Volatile
+        var called = false
+            private set
+
+        @Volatile
+        var ended = false
+            private set
+
+        @Volatile
+        var nextStarted = false
+            private set
+
+        val thread = Thread(::perform, "session-switch").apply { isDaemon = true }
+
+        fun start() = thread.start()
+
+        /** Called on the thread that is about to write the late response. */
+        fun overtakeCaller(): SwitchOutcome {
+            val caller = Thread.currentThread()
+            start()
+            var blocked = false
+            waitFor {
+                blocked = thread.waitsForLockOwnedBy(caller)
+                blocked || !thread.isAlive
+            }
+            return when {
+                blocked -> SwitchOutcome.EXCLUDED_BY_LOCK
+                nextStarted -> SwitchOutcome.OVERTOOK
+                called && !ended && !thread.isAlive -> SwitchOutcome.SIGN_OUT_NOT_SYNCHRONOUS
+                else -> SwitchOutcome.UNRESOLVED
+            }
+        }
+
+        fun join() {
+            thread.join(REAL_TIME_LIMIT.inWholeMilliseconds)
+            check(!thread.isAlive) { "Sign-out or sign-in did not return" }
+        }
+
+        private fun perform() {
+            try {
+                called = true
+                recorder.record(SignOutStarted(FIRST))
+                subject.signOut()
+                ended = recorder.atomically {
+                    // Under the recorder's lock, so no write can slip in between the look and the boundary.
+                    val cleared = recorder.markersIn(look(state.value).text).isEmpty()
+                    if (cleared) recorder.record(SessionEnded(FIRST))
+                    cleared
+                }
+                if (!ended) return
+                startSession(NEXT, nextUser)
+                nextStarted = true
+            } catch (failure: Exception) {
+                recordFailure(failure)
+            }
+        }
+    }
+
+    /** Stops sign-out where it clears the state until the app has dealt with the late response, or is waiting for sign-out. */
+    private inner class SignOutPause(
+        private val point: PausePoint,
+        private val responding: Thread,
+        private val signingOut: Thread,
+    ) {
+        @Volatile
+        var reached = false
+            private set
+
+        @Volatile
+        private var ended: ResumeReason? = null
+
+        fun end(reason: ResumeReason) {
+            ended = reason
+        }
+
+        fun stopOnce() {
+            if (reached || Thread.currentThread() !== signingOut) return
+            recorder.record(SignOutPaused(point))
+            reached = true
+            var blocked = false
+            waitFor {
+                blocked = responding.waitsForLockOwnedBy(signingOut)
+                blocked || ended != null
+            }
+            val waiting = if (blocked) ResumeReason.RESPONSE_WAITS_FOR_LOCK else ResumeReason.UNRESOLVED
+            recorder.record(SignOutResumed(ended ?: waiting))
+        }
+    }
+
+    private companion object {
+        const val FIRST = 1
+        const val NEXT = 2
+        const val FIRST_USER = "user-a"
+        const val OTHER_USER = "user-b"
+        const val MAX_FOLLOW_UPS = 20
+        const val QUIET_STEPS = 10
+    }
+}

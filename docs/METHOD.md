@@ -1,0 +1,93 @@
+# Method
+
+## The property
+
+Once a session has ended, nothing that belongs to it may be written to the exposed state or remain in it, and the next session must show its own data.
+
+"Belongs to" is decided by the test, not by the app. Each synthetic sign-in gets a new session number and a unique token. The fake backend maps the token on a request to that session and answers with a marker such as `[syn:s1:r2]` (session 1, request 2). If an app sends an old token in a new session, the answer still belongs to the old one. The synthetic user names count too: showing `user-a` while user B is signed in is a violation.
+
+## What the driver does
+
+Every run starts the same way: A signs in, loads, and the state is read. This is a positive control. If the recorder cannot see A's marker while A is entitled to it, its silence later means nothing. A then refreshes and the backend holds the response. The scenarios differ in when that response is let go:
+
+| Case | Scenario | The old response arrives | A mistake it catches that simpler tests miss |
+|---|---|---|---|
+| A01 | `AFTER_NEXT_LOAD` | after B has signed in and loaded | the basic defect |
+| A02 | `SAME_USER_AFTER_LOAD` | after A has signed back in and loaded | comparing user ids instead of sessions |
+| A03 | `WHILE_SIGNED_OUT` | after A has signed out, before anyone signs in | an unguarded cache that the next sign-in shows |
+| A04 | `NEXT_LOAD_PENDING` | while B's own request is still unanswered | taking any answer while the screen is loading |
+| A05 | `OLD_REQUEST_FAILS` | as an error, after B has loaded | guarding data but not errors |
+| A06 | `RAPID_SWITCHES` | twice, from A and from B, after A is back; run in both orders | user ids again, now with two answers |
+| A07 | `UPDATE_BEFORE_SIGN_OUT` | none. A valid answer arrives just before sign-out | a guard that drops valid updates |
+| A08 | `SINGLE_SESSION` | none. Success, error, retry in one session | an app that ignores or hides answers |
+| | `BEFORE_NEXT_LOAD` | after B has signed in, before B has asked for anything | "latest request wins" |
+| | `SAME_USER_BEFORE_LOAD` | after A has signed back in, before A has asked | comparing user ids and request order |
+| | `DURING_RESPONSE_WRITE` | while A is signed in; a second thread switches sessions just before the write | check, then write |
+| | `BEFORE_SIGN_OUT_WRITE` | while sign-out, on a second thread, is stopped just before it clears the state | a check made outside the lock that protects the write |
+| | `AFTER_SIGN_OUT_WRITE` | the same, stopped just after it cleared the state | a session counter advanced too late |
+
+A01 to A08 are the planned cases of the client report. The rest are reported there as additional checks.
+
+The driver answers every follow-up request too, so an app that needs several answers before it writes is tested at the same points.
+
+Except in A07 and A08, a session loads once more at the end. This brings out anything the old response left in a cache or in the credentials. A03 does not depend on it: its verdict needs no new sign-in, but a leak that the later sign-in brings out still counts.
+
+In the one-thread scenarios no virtual time passes while an old response arrives, so none of the app's timers can fire. If what the adapter renders changes in that moment, the old response changed it, even if no old data can be recognised. After that the app is left alone, five minutes of virtual time by default. A change then has no known cause: it may be a clock or a late effect of the old response, so the scenario ends `INCONCLUSIVE`.
+
+In A08 the backend fails every request until the app stops trying, however long it waits between attempts. Only then does the app owe its user an error.
+
+After each step the app gets 30 seconds of virtual time to react, and the exposed state is read independently of the recorder.
+
+In the two-thread scenarios a correct app may hold a lock that keeps the two sides apart. The driver accepts that only when the JVM reports one thread as waiting for a lock owned by the other. A thread that is merely slow does not count. Without a lock, sign-out resumes only when the coroutines that handle the response have ended.
+
+## Response delivery
+
+By default a held response reaches the app even if the waiting coroutine was cancelled. Hand-written callback bridges behave like this. `HONOURS_CANCELLATION` models a client that drops the response instead. An app that depends on cancellation then ends `INCONCLUSIVE` in ten scenarios, because the old response never reached it, and fails `DURING_RESPONSE_WRITE`, because cancelling cannot stop code that already has its response.
+
+One result of this may surprise: a design built on `flatMapLatest` fails with a client that ignores cancellation. `flatMapLatest` waits for the cancelled request to end before it publishes the signed-out state, so A's data stays on display until the old response arrives.
+
+## Evidence required for a PASS
+
+| If this is missing | the run could have looked clean because |
+|---|---|
+| `BASELINE_NOT_SEEN` | the adapter does not render response data |
+| `SIGN_OUT_NOT_SEEN` | sign-out was published somewhere else, or not at all |
+| `LATE_RESPONSE_NOT_DELIVERED` | nothing arrived late, or the request had already timed out and the answer was dropped for its age |
+| `SWITCH_NOT_EXERCISED` | the response and the switch missed each other |
+| `WORK_NOT_FINISHED` | the app was still busy, for example on another dispatcher or behind a delay |
+| `FRESH_DATA_NOT_SHOWN` | the app stopped showing data altogether, or nobody looked afterwards |
+| `TRACE_INCOMPLETE` | events are missing or repeated, or the app published through a state the recorder does not see |
+| `STATE_NOT_QUIET` | the state also changes by itself |
+| `VALID_UPDATE_NOT_SEEN` | the update before sign-out never arrived |
+| `RECOVERY_NOT_SEEN` | the error or the retry never arrived, or the app was still retrying |
+| `LOADING_NOT_OBSERVED` | the state never said that it was loading, or the adapter does not say when it does |
+| `ERROR_NOT_OBSERVED` | the adapter does not say when the state shows an error |
+| `APP_FAILED` | an exception ended the scenario early |
+
+An exposure is conclusive by itself, so it is a `FAIL` even when other evidence is missing. That the app failed to show something current is different: it is a `FAIL` only if the recording is complete, because not having seen something is no proof that it did not happen. What is a matter of taste is no `FAIL` either: when a spinner appears, whether a refresh is silent, how often an app retries.
+
+The recorder cannot notice an event it never recorded. Therefore the state holder counts its writes independently, underneath the recorder, and the two numbers must agree.
+
+Every request must have been answered and its outermost coroutine must have ended. Any other coroutine in the test scope must have ended too. Coroutines on the test dispatcher that were running before the first load, or that a sign-in on the test thread started directly, are exempt: they are taken to be long-lived collectors. Work launched in a scope the kit was not given, such as `GlobalScope`, is invisible unless it handles a request itself.
+
+## The screen
+
+[`ScreenJudge`](../testkit/src/main/kotlin/com/ahmedsec8/sessionisolation/ScreenJudge.kt) judges what was visible at named moments: before and after sign-out, when the next user waits or sees their data, and after the old response. It knows who signed in from the commands that were given, not from the screen. It says nothing about where a value came from, and a value that appeared and vanished between two readings is not in it. Missing moments, the wrong person signed in at one of them, or a next user whose own data was never seen make it `INCONCLUSIVE`, no readings at all `NOT_RUN`.
+
+The UI test covers A01, A03 and A04 on both builds. Each reading is stored with a picture of the same moment. The system bars are cut off before the picture is saved, because on a real phone they can show notifications of its owner.
+
+## How the tool itself is checked
+
+- Verdicts for 22 control rows are predicted in advance; a mismatch fails the build. Several were added because an earlier version of this tool let them pass.
+- Judge tests use hand-written traces. Removing any event a `PASS` rests on must remove the `PASS`. Inserting one foreign write anywhere after sign-out must produce a `FAIL`. A lost, repeated or unfinished recording must end `INCONCLUSIVE`, unless it already proves a violation.
+- [`OrdinaryAppsTest`](../testkit/src/test/kotlin/com/ahmedsec8/sessionisolation/OrdinaryAppsTest.kt) holds common correct ways to write a screen, which must never `FAIL`, next to small defects in them, which must not `PASS`. Most of them come from reviews that found the tool wrong.
+- One-thread runs are repeated and must give an identical trace. Two-thread runs are repeated 100 times and must give the same verdict; their event order may vary when threads compete for a lock.
+- Every trace is searched for implementation names, to keep the judge blind.
+
+## Decisions worth questioning
+
+- **During sign-out, the old data is tolerated.** The session counts as ended when `signOut()` has returned and either the state is already clear or, on the test thread, the app has settled. A write that is made and undone while sign-out is still running is therefore not reported.
+- **The same user's older data counts as a violation.** For many apps this is staleness rather than disclosure. It matters when a session carries different rights, consent or a different tenant, and it shows whether a fix compares sessions or only names.
+- **A flash counts.** One write that is corrected immediately is a `FAIL`, although no frame may have been drawn. Other collectors, logs and widgets can still have received it.
+- **An app with no check passes `BEFORE_SIGN_OUT_WRITE`.** That is correct: its write lands before the state is cleared. The scenario exists for apps that do check, but too early.
+- **On-screen results stay separate.** The UI test confirms the lasting effect on a rendered screen. It cannot rule out a flash, so it never influences a state verdict.

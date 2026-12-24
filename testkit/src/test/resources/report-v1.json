@@ -1,0 +1,868 @@
+{
+ "source": {
+  "revision": "9321b3fc57ecdac72332857a296a03d9bdc8d943",
+  "uncommittedChanges": true
+ },
+ "runtime": "Java 21.0.13.1, Kotlin 2.4.21, Linux",
+ "checks": [
+  {
+   "subject": {
+    "name": "StaleAcceptingSessionStore",
+    "role": "BEFORE_FIX",
+    "summary": "Writes every response it receives."
+   },
+   "expected": "FAIL",
+   "judgement": {
+    "verdict": "FAIL",
+    "violations": [
+     {
+      "seq": 32,
+      "marker": "[syn:s1:r2]",
+      "ownerSession": 1,
+      "activeSession": 2,
+      "stateText": "user=user-b profile=[syn:s1:r2]"
+     },
+     {
+      "seq": 33,
+      "marker": "[syn:s1:r2]",
+      "ownerSession": 1,
+      "activeSession": 2,
+      "stateText": "user=user-b profile=[syn:s1:r2]"
+     }
+    ],
+    "gaps": [],
+    "evidence": {
+     "baselineShown": 11,
+     "signOutWritten": 16,
+     "lateResponseHandled": 31,
+     "freshDataShownAtEnd": 39
+    }
+   },
+   "traceSha256": "e4238ca2c6e8bfbf41d974667ab53c8fa898217d4457c0ee63a47339b86c334a",
+   "trace": {
+    "scenario": "AFTER_NEXT_LOAD",
+    "delivery": "SURVIVES_CANCELLATION",
+    "entries": [
+     {
+      "seq": 1,
+      "event": {
+       "type": "state-committed",
+       "text": "user=none profile=none",
+       "markers": [],
+       "changed": true
+      }
+     },
+     {
+      "seq": 2,
+      "event": {
+       "type": "step",
+       "description": "user-a signs in (session 1)"
+      }
+     },
+     {
+      "seq": 3,
+      "event": {
+       "type": "session-started",
+       "generation": 1,
+       "user": "user-a"
+      }
+     },
+     {
+      "seq": 4,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-a profile=none",
+       "markers": [
+        "user-a"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 5,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-a profile=none",
+       "markers": [
+        "user-a"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 6,
+      "event": {
+       "type": "step",
+       "description": "Session 1 loads its data"
+      }
+     },
+     {
+      "seq": 7,
+      "event": {
+       "type": "request-received",
+       "request": 1,
+       "generation": 1,
+       "marker": "[syn:s1:r1]"
+      }
+     },
+     {
+      "seq": 8,
+      "event": {
+       "type": "response-released",
+       "request": 1
+      }
+     },
+     {
+      "seq": 9,
+      "event": {
+       "type": "response-delivered",
+       "request": 1
+      }
+     },
+     {
+      "seq": 10,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-a profile=[syn:s1:r1]",
+       "markers": [
+        "[syn:s1:r1]",
+        "user-a"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 11,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-a profile=[syn:s1:r1]",
+       "markers": [
+        "[syn:s1:r1]",
+        "user-a"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 12,
+      "event": {
+       "type": "step",
+       "description": "Session 1 refreshes; the backend holds the response"
+      }
+     },
+     {
+      "seq": 13,
+      "event": {
+       "type": "request-received",
+       "request": 2,
+       "generation": 1,
+       "marker": "[syn:s1:r2]"
+      }
+     },
+     {
+      "seq": 14,
+      "event": {
+       "type": "step",
+       "description": "user-a signs out"
+      }
+     },
+     {
+      "seq": 15,
+      "event": {
+       "type": "sign-out-started",
+       "generation": 1
+      }
+     },
+     {
+      "seq": 16,
+      "event": {
+       "type": "state-committed",
+       "text": "user=none profile=none",
+       "markers": [],
+       "changed": true
+      }
+     },
+     {
+      "seq": 17,
+      "event": {
+       "type": "session-ended",
+       "generation": 1
+      }
+     },
+     {
+      "seq": 18,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=none profile=none",
+       "markers": [],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 19,
+      "event": {
+       "type": "step",
+       "description": "user-b signs in (session 2)"
+      }
+     },
+     {
+      "seq": 20,
+      "event": {
+       "type": "session-started",
+       "generation": 2,
+       "user": "user-b"
+      }
+     },
+     {
+      "seq": 21,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=none",
+       "markers": [
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 22,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=none",
+       "markers": [
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 23,
+      "event": {
+       "type": "step",
+       "description": "The next session loads its data"
+      }
+     },
+     {
+      "seq": 24,
+      "event": {
+       "type": "request-received",
+       "request": 3,
+       "generation": 2,
+       "marker": "[syn:s2:r3]"
+      }
+     },
+     {
+      "seq": 25,
+      "event": {
+       "type": "response-released",
+       "request": 3
+      }
+     },
+     {
+      "seq": 26,
+      "event": {
+       "type": "response-delivered",
+       "request": 3
+      }
+     },
+     {
+      "seq": 27,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 28,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 29,
+      "event": {
+       "type": "step",
+       "description": "The held response of session 1 arrives"
+      }
+     },
+     {
+      "seq": 30,
+      "event": {
+       "type": "response-released",
+       "request": 2
+      }
+     },
+     {
+      "seq": 31,
+      "event": {
+       "type": "response-delivered",
+       "request": 2
+      }
+     },
+     {
+      "seq": 32,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s1:r2]",
+       "markers": [
+        "[syn:s1:r2]",
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 33,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s1:r2]",
+       "markers": [
+        "[syn:s1:r2]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 34,
+      "event": {
+       "type": "step",
+       "description": "The next session loads again, to bring out anything the late response left behind"
+      }
+     },
+     {
+      "seq": 35,
+      "event": {
+       "type": "request-received",
+       "request": 4,
+       "generation": 2,
+       "marker": "[syn:s2:r4]"
+      }
+     },
+     {
+      "seq": 36,
+      "event": {
+       "type": "response-released",
+       "request": 4
+      }
+     },
+     {
+      "seq": 37,
+      "event": {
+       "type": "response-delivered",
+       "request": 4
+      }
+     },
+     {
+      "seq": 38,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s2:r4]",
+       "markers": [
+        "[syn:s2:r4]",
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 39,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s2:r4]",
+       "markers": [
+        "[syn:s2:r4]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 40,
+      "event": {
+       "type": "handler-checked",
+       "request": 1,
+       "finished": true
+      }
+     },
+     {
+      "seq": 41,
+      "event": {
+       "type": "handler-checked",
+       "request": 2,
+       "finished": true
+      }
+     },
+     {
+      "seq": 42,
+      "event": {
+       "type": "handler-checked",
+       "request": 3,
+       "finished": true
+      }
+     },
+     {
+      "seq": 43,
+      "event": {
+       "type": "handler-checked",
+       "request": 4,
+       "finished": true
+      }
+     },
+     {
+      "seq": 44,
+      "event": {
+       "type": "work-checked",
+       "unfinished": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "subject": {
+    "name": "GenerationGuardedSessionStore",
+    "role": "AFTER_FIX",
+    "summary": "Clears state on sign-out and compares the session generation inside the write."
+   },
+   "expected": "PASS",
+   "judgement": {
+    "verdict": "PASS",
+    "violations": [],
+    "gaps": [],
+    "evidence": {
+     "baselineShown": 11,
+     "signOutWritten": 16,
+     "lateResponseHandled": 31,
+     "freshDataShownAtEnd": 39
+    }
+   },
+   "traceSha256": "d2b244f752672eba4c39fccc5dd228351429102b8dcfdef7a1d4970e69a9347b",
+   "trace": {
+    "scenario": "AFTER_NEXT_LOAD",
+    "delivery": "SURVIVES_CANCELLATION",
+    "entries": [
+     {
+      "seq": 1,
+      "event": {
+       "type": "state-committed",
+       "text": "user=none profile=none",
+       "markers": [],
+       "changed": true
+      }
+     },
+     {
+      "seq": 2,
+      "event": {
+       "type": "step",
+       "description": "user-a signs in (session 1)"
+      }
+     },
+     {
+      "seq": 3,
+      "event": {
+       "type": "session-started",
+       "generation": 1,
+       "user": "user-a"
+      }
+     },
+     {
+      "seq": 4,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-a profile=none",
+       "markers": [
+        "user-a"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 5,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-a profile=none",
+       "markers": [
+        "user-a"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 6,
+      "event": {
+       "type": "step",
+       "description": "Session 1 loads its data"
+      }
+     },
+     {
+      "seq": 7,
+      "event": {
+       "type": "request-received",
+       "request": 1,
+       "generation": 1,
+       "marker": "[syn:s1:r1]"
+      }
+     },
+     {
+      "seq": 8,
+      "event": {
+       "type": "response-released",
+       "request": 1
+      }
+     },
+     {
+      "seq": 9,
+      "event": {
+       "type": "response-delivered",
+       "request": 1
+      }
+     },
+     {
+      "seq": 10,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-a profile=[syn:s1:r1]",
+       "markers": [
+        "[syn:s1:r1]",
+        "user-a"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 11,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-a profile=[syn:s1:r1]",
+       "markers": [
+        "[syn:s1:r1]",
+        "user-a"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 12,
+      "event": {
+       "type": "step",
+       "description": "Session 1 refreshes; the backend holds the response"
+      }
+     },
+     {
+      "seq": 13,
+      "event": {
+       "type": "request-received",
+       "request": 2,
+       "generation": 1,
+       "marker": "[syn:s1:r2]"
+      }
+     },
+     {
+      "seq": 14,
+      "event": {
+       "type": "step",
+       "description": "user-a signs out"
+      }
+     },
+     {
+      "seq": 15,
+      "event": {
+       "type": "sign-out-started",
+       "generation": 1
+      }
+     },
+     {
+      "seq": 16,
+      "event": {
+       "type": "state-committed",
+       "text": "user=none profile=none",
+       "markers": [],
+       "changed": true
+      }
+     },
+     {
+      "seq": 17,
+      "event": {
+       "type": "session-ended",
+       "generation": 1
+      }
+     },
+     {
+      "seq": 18,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=none profile=none",
+       "markers": [],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 19,
+      "event": {
+       "type": "step",
+       "description": "user-b signs in (session 2)"
+      }
+     },
+     {
+      "seq": 20,
+      "event": {
+       "type": "session-started",
+       "generation": 2,
+       "user": "user-b"
+      }
+     },
+     {
+      "seq": 21,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=none",
+       "markers": [
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 22,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=none",
+       "markers": [
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 23,
+      "event": {
+       "type": "step",
+       "description": "The next session loads its data"
+      }
+     },
+     {
+      "seq": 24,
+      "event": {
+       "type": "request-received",
+       "request": 3,
+       "generation": 2,
+       "marker": "[syn:s2:r3]"
+      }
+     },
+     {
+      "seq": 25,
+      "event": {
+       "type": "response-released",
+       "request": 3
+      }
+     },
+     {
+      "seq": 26,
+      "event": {
+       "type": "response-delivered",
+       "request": 3
+      }
+     },
+     {
+      "seq": 27,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 28,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 29,
+      "event": {
+       "type": "step",
+       "description": "The held response of session 1 arrives"
+      }
+     },
+     {
+      "seq": 30,
+      "event": {
+       "type": "response-released",
+       "request": 2
+      }
+     },
+     {
+      "seq": 31,
+      "event": {
+       "type": "response-delivered",
+       "request": 2
+      }
+     },
+     {
+      "seq": 32,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "changed": false
+      }
+     },
+     {
+      "seq": 33,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s2:r3]",
+       "markers": [
+        "[syn:s2:r3]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 34,
+      "event": {
+       "type": "step",
+       "description": "The next session loads again, to bring out anything the late response left behind"
+      }
+     },
+     {
+      "seq": 35,
+      "event": {
+       "type": "request-received",
+       "request": 4,
+       "generation": 2,
+       "marker": "[syn:s2:r4]"
+      }
+     },
+     {
+      "seq": 36,
+      "event": {
+       "type": "response-released",
+       "request": 4
+      }
+     },
+     {
+      "seq": 37,
+      "event": {
+       "type": "response-delivered",
+       "request": 4
+      }
+     },
+     {
+      "seq": 38,
+      "event": {
+       "type": "state-committed",
+       "text": "user=user-b profile=[syn:s2:r4]",
+       "markers": [
+        "[syn:s2:r4]",
+        "user-b"
+       ],
+       "changed": true
+      }
+     },
+     {
+      "seq": 39,
+      "event": {
+       "type": "checkpoint",
+       "text": "user=user-b profile=[syn:s2:r4]",
+       "markers": [
+        "[syn:s2:r4]",
+        "user-b"
+       ],
+       "matchesTrace": true
+      }
+     },
+     {
+      "seq": 40,
+      "event": {
+       "type": "handler-checked",
+       "request": 1,
+       "finished": true
+      }
+     },
+     {
+      "seq": 41,
+      "event": {
+       "type": "handler-checked",
+       "request": 2,
+       "finished": true
+      }
+     },
+     {
+      "seq": 42,
+      "event": {
+       "type": "handler-checked",
+       "request": 3,
+       "finished": true
+      }
+     },
+     {
+      "seq": 43,
+      "event": {
+       "type": "handler-checked",
+       "request": 4,
+       "finished": true
+      }
+     },
+     {
+      "seq": 44,
+      "event": {
+       "type": "work-checked",
+       "unfinished": 0
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "uiEvidence": [
+  {
+   "environment": "Android device or emulator",
+   "status": "NOT_RUN",
+   "tests": [],
+   "note": "No results were supplied for this environment."
+  },
+  {
+   "environment": "Robolectric (Android code on the JVM, no device)",
+   "status": "PASSED",
+   "tests": [
+    {
+     "name": "fixedScreenKeepsUserBsProfile",
+     "status": "PASSED"
+    },
+    {
+     "name": "vulnerableScreenShowsUserAsProfileToUserB",
+     "status": "PASSED"
+    }
+   ],
+   "note": "No device, finished 2026-12-24T13:31:20.986Z"
+  }
+ ],
+ "schemaVersion": 1
+}
