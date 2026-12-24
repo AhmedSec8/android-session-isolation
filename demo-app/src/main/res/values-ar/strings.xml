@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">تجربة الجلسات</string>
-    <string name="intro">1. سجّل الدخول باسم User A\n2. حدّث البيانات على شبكة بطيئة\n3. سجّل الخروج، ثم سجّل الدخول باسم User B\n4. أوصل الرد المتأخر\nلمن الملف الظاهر على الشاشة الآن؟</string>
-    <string name="variant_vulnerable">النسخة المصابة</string>
-    <string name="variant_fixed">النسخة المصححة</string>
+    <string name="intro">1. سجّل الدخول باسم User A\n2. حدّث البيانات على شبكة بطيئة\n3. سجّل الخروج، ثم سجّل الدخول باسم User B\n4. أوصل الرد المتأخر\nلمن الملف الشخصي الظاهر على الشاشة الآن؟</string>
+    <string name="variant_vulnerable">قبل الإصلاح</string>
+    <string name="variant_fixed">بعد الإصلاح</string>
     <string name="signed_in_as">الحساب المفتوح</string>
-    <string name="profile_shown">صاحب الملف المعروض</string>
+    <string name="profile_shown">صاحب الملف الشخصي المعروض</string>
     <string name="nobody">لا أحد</string>
-    <string name="no_profile">لم يُحمّل أي ملف</string>
+    <string name="no_profile">لم يُحمّل أي ملف شخصي</string>
     <string name="status_signed_out">تم تسجيل الخروج</string>
     <string name="status_loading">جارٍ التحميل…</string>
     <string name="status_ready">البيانات محدّثة</string>
-    <string name="wrong_owner">هذا الملف يخص شخصًا آخر.</string>
+    <string name="wrong_owner">هذا الملف الشخصي لشخص آخر.</string>
     <string name="sign_in_a">تسجيل الدخول باسم User A</string>
     <string name="sign_in_b">تسجيل الدخول باسم User B</string>
     <string name="slow_refresh">تحديث على شبكة بطيئة</string>

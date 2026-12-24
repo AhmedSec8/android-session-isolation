@@ -104,7 +104,7 @@ internal class ReportPage(
         val lost = lostFiles.mapNotNull { files[it]?.shownName }
         fact(
             "package.heading",
-            if (lost.isEmpty()) t("package.COMPLETE") else t("package.INCOMPLETE", Html(lost.joinToString(" ") { isolated(it).markup })),
+            if (lost.isEmpty()) t("package.COMPLETE") else t("package.INCOMPLETE", Html(lost.joinToString("${t("comma")} ") { isolated(it).markup })),
         )
         append("</dl></header>")
     }
@@ -287,7 +287,11 @@ internal class ReportPage(
         val broken = record.observations.filter { it.role == Role.COMPARISON }
         if (broken.isEmpty()) return
         append("<section class=\"comparison\"><h2>${t("comparison.heading")}</h2><p>${t("comparison.intro")}</p>")
+        append("<p>${t("comparison.found", isolated(broken.count { it.verdict == Verdict.FAIL }), isolated(broken.size))}</p>")
+        // Closed at first: a reader who only looks for red must not take these for problems of the product.
+        append("<details><summary class=\"dim\">${t("case.details")}</summary>")
         resultList(broken) { Html("${isolated(it.caseId)} ${adapter(it.adapter)}${t("comma")} ${t("layer.${it.layer}")}") }
+        append("</details>")
         record.toolChecks?.let {
             append("<h3>${t("tool.heading")}</h3><p>${t("tool.text", isolated(it.asPredicted), isolated(it.total))}</p>")
         }
@@ -323,10 +327,10 @@ internal class ReportPage(
         }
         append("<table><thead><tr><th>${t("retest.case")}</th><th>${t("retest.before")}</th><th>${t("retest.after")}</th><th>${t("retest.change")}</th></tr></thead><tbody>")
         for (case in earlier.cases.sortedWith(compareBy({ it.adapter != record.mainAdapter }, { it.layer }, { it.attemptId }))) {
-            val where = if (case.adapter == record.mainAdapter) "" else "${t("comma")} ${adapter(case.adapter)}"
+            val where = if (case.adapter == record.mainAdapter) "" else "${adapter(case.adapter)}${t("comma")} "
             val hasOrders = earlier.cases.count { it.caseId == case.caseId && it.layer == case.layer && it.adapter == case.adapter } > 1
             val order = if (hasOrders) "${t("comma")} ${t("case.attempt", isolated(case.attemptId.substringAfter('-')))}" else ""
-            append("<tr data-retest=\"${escaped(retestFact(case))}\"><th scope=\"row\">${isolated(case.caseId)} ${t("layer.${case.layer}")}$order$where</th>")
+            append("<tr data-retest=\"${escaped(retestFact(case))}\"><th scope=\"row\">${isolated(case.caseId)} $where${t("layer.${case.layer}")}$order</th>")
             append("<td>${chip(case.before)}</td><td>${chip(case.after)}</td><td>${t("retest.${changeOf(case)}")}</td></tr>")
         }
         append("</tbody></table>")
