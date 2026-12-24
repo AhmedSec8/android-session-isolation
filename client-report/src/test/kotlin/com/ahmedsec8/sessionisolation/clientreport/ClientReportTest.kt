@@ -34,7 +34,7 @@ class ClientReportTest {
         ReportFolder(temporary.newFolder().toPath()).apply { writeRecord(record, contentOf(results)) }
 
     private fun pages(results: List<Observed>, record: RunRecord = recordOf(results)): Map<Language, String> =
-        folder(results, record).writeReports(Language.entries).let { files -> Language.entries.zip(files.map { it.readText() }).toMap() }
+        folder(results, record).let { run -> Language.entries.associateWith { run.writeReport(listOf(it)).readText() } }
 
     private fun String.answer(layer: Layer): String =
         substringAfter("data-answer=\"$layer\"").substringAfter("class=\"lead\">").substringBefore("</p>")
@@ -47,18 +47,19 @@ class ClientReportTest {
 
     /** One page straight from a record, for results that no sample app produces. */
     private fun page(record: RunRecord, language: Language): String =
-        ReportPage(record, Dictionary.load(language), emptySet(), null) { "data:image/png;base64," }.render()
+        ReportPage(record, Dictionary.load(language), emptySet()) { "data:image/png;base64," }.render()
             .also { ReportCheck.requireFaithful(it, record, language) }
 
     // --- The client chooses the language ------------------------------------------------------------------------------
 
     @Test
-    fun `there is no language until the client names one`() {
-        for (missing in listOf(null, "", " ")) assertThrows(IllegalArgumentException::class.java) { Language.choice(missing) }
-        assertThrows(IllegalArgumentException::class.java) { Language.choice("fr") }
-        assertEquals(listOf(Language.ARABIC), Language.choice("ar"))
-        assertEquals(listOf(Language.ENGLISH), Language.choice("EN"))
-        assertEquals(Language.entries.toList(), Language.choice("both"))
+    fun `the client names one language or gets both to choose from`() {
+        for (open in listOf(null, "", " ", "both", "all")) assertEquals("$open", Language.entries.toList(), Language.choice(open))
+        for (arabic in listOf("ar", "AR", "Arabic", "عربي", "العربية")) assertEquals(arabic, listOf(Language.ARABIC), Language.choice(arabic))
+        for (english in listOf("en", "English", "الإنجليزية")) assertEquals(english, listOf(Language.ENGLISH), Language.choice(english))
+        assertEquals("the first one named comes first", listOf(Language.ENGLISH, Language.ARABIC), Language.choice("en, ar"))
+        assertEquals("a report that nobody can read is worse than two languages", Language.entries.toList(), Language.choice("fr"))
+        assertEquals(listOf(Language.ARABIC), Language.choice("fr,ar"))
     }
 
     @Test
@@ -76,19 +77,49 @@ class ClientReportTest {
     }
 
     @Test
-    fun `one chosen language means one file, without a link to one that does not exist`() {
+    fun `a report is one file that needs no other file`() {
+        val folder = folder(unguarded + cleanScreens)
+        for ((languages, name) in listOf(listOf(Language.ARABIC) to "report.ar.html", listOf(Language.ENGLISH) to "report.en.html", Language.entries to "report.html")) {
+            val file = folder.writeReport(languages)
+            assertEquals(name, "${file.fileName}")
+            val page = file.readText()
+            assertEquals(emptyList<String>(), ReportCheck.localLinks(page))
+            assertFalse("http" in page)
+            assertEquals("pictures are inside", 12, Regex("<img src=\"data:image/png").findAll(page).count() / languages.size)
+        }
+    }
+
+    @Test
+    fun `a report in both languages shows one of them and offers the other`() {
         val folder = folder(correct + cleanScreens)
-        val file = folder.writeReports(listOf(Language.ARABIC)).single()
-        assertFalse(folder.path.resolve("report.en.html").exists())
-        assertFalse("report.en.html" in file.readText())
-        assertTrue("-Planguage=ar" in file.readText())
+        val alone = Language.entries.associateWith { folder.writeReport(listOf(it)).readText() }
+        for (order in listOf(Language.entries.toList(), Language.entries.reversed())) {
+            val page = folder.writeReport(order).readText()
+            assertTrue("<html lang=\"${order.first().code}\" dir=\"${order.first().direction}\">" in page)
+            assertTrue("id=\"show-${order.first().code}\" checked=\"checked\"" in page)
+            assertEquals(1, Regex(" checked=").findAll(page).count())
+            for (language in Language.entries) {
+                assertTrue("<label for=\"show-${language.code}\" lang=\"${language.code}\">${language.ownName}</label>" in page)
+                val main = alone.getValue(language).substringAfter("<body>").substringBefore("<script>")
+                assertTrue("the same words as in a report of its own", main in page)
+            }
+        }
+    }
+
+    @Test
+    fun `each language brings its own letters`() {
+        val pages = pages(correct + cleanScreens)
+        for ((language, family) in mapOf(Language.ARABIC to "IBM Plex Sans Arabic", Language.ENGLISH to "IBM Plex Sans")) {
+            val fonts = Regex("@font-face\\{font-family:\"([^\"]+)\";font-weight:(\\d+);src:url\\(data:font/woff2;base64,d09GMg").findAll(pages.getValue(language))
+            assertEquals(listOf(family to "400", family to "600"), fonts.map { it.groupValues[1] to it.groupValues[2] }.toList())
+        }
     }
 
     @Test
     fun `the other language can be added later from the record alone`() {
         val folder = folder(correct + cleanScreens)
-        val arabic = folder.writeReports(listOf(Language.ARABIC)).single().readText()
-        folder.writeReports(listOf(Language.ENGLISH))
+        val arabic = folder.writeReport(listOf(Language.ARABIC)).readText()
+        folder.writeReport(listOf(Language.ENGLISH))
         assertTrue(folder.path.resolve("report.en.html").exists())
         assertEquals(arabic, folder.path.resolve("report.ar.html").readText())
     }
@@ -102,7 +133,7 @@ class ClientReportTest {
         val value = Regex("\\{\\w+\\}")
         for (key in english.keys) {
             val order = { texts: Dictionary -> value.findAll(texts[key]).map { it.value }.toList() }
-            assertEquals(key, order(english).sorted(), order(arabic).sorted())
+            assertEquals(key, order(english).toSet(), order(arabic).toSet())
             if (key.startsWith("fail.") || key.startsWith("count") || key.startsWith("case.first")) assertEquals(key, order(english), order(arabic))
         }
     }
@@ -133,19 +164,18 @@ class ClientReportTest {
     fun `a missing text stops the report and keeps the results`() {
         val folder = folder(correct + cleanScreens)
         val incomplete = { language: Language -> Dictionary.load(language).let { if (language == Language.ARABIC) it.with(mapOf("next.PASS" to null)) else it } }
-        val missing = assertThrows(MissingTranslation::class.java) { folder.writeReports(Language.entries, incomplete) }
+        val missing = assertThrows(MissingTranslation::class.java) { folder.writeReport(Language.entries, incomplete) }
         assertEquals("next.PASS" to Language.ARABIC, missing.key to missing.language)
         assertTrue(folder.recordFile.exists())
-        // Not even the complete language: the client ordered both, and a half order must not look finished.
-        assertFalse(Language.entries.any { folder.path.resolve(it.fileName).exists() })
+        assertFalse("half a report must not look finished", folder.path.toFile().list()!!.any { it.endsWith(".html") })
     }
 
     @Test
     fun `a remark needs a text in every chosen language`() {
         val results = correct + cleanScreens
         val folder = folder(results, recordOf(results).copy(notes = listOf(Note(ar = "ملاحظة"))))
-        folder.writeReports(listOf(Language.ARABIC))
-        assertThrows(MissingTranslation::class.java) { folder.writeReports(listOf(Language.ENGLISH)) }
+        folder.writeReport(listOf(Language.ARABIC))
+        assertThrows(MissingTranslation::class.java) { folder.writeReport(listOf(Language.ENGLISH)) }
     }
 
     // --- The first sentence tells the worst that was proven, and no more ----------------------------------------------
@@ -153,17 +183,17 @@ class ClientReportTest {
     @Test
     fun `the answer at the top follows from what was proven`() {
         val expected = mapOf(
-            SampleApp.CORRECT to ("PASS" to "No. In every planned case, data from an ended session did not return to the app state."),
-            SampleApp.UNGUARDED to ("OTHER_USERS_DATA" to "Yes. One person’s data entered the app state during another person’s session."),
-            SampleApp.LEAKS_WHILE_WAITING to ("OTHER_USERS_DATA" to "Yes. One person’s data entered the app state during another person’s session."),
+            SampleApp.CORRECT to ("PASS" to "No. In every main test, no data from an ended session returned to the app’s memory."),
+            SampleApp.UNGUARDED to ("OTHER_USERS_DATA" to "Yes. One person’s data reached the app’s memory during another person’s session."),
+            SampleApp.LEAKS_WHILE_WAITING to ("OTHER_USERS_DATA" to "Yes. One person’s data reached the app’s memory during another person’s session."),
             SampleApp.USER_ID_ONLY to ("OWN_OLDER_DATA" to
-                "The same person, signing in again, got data from their earlier session. In no case was it seen to reach another person."),
+                "When the same person signed in again, data from their earlier session returned. It was not seen to reach another person."),
             SampleApp.COUNTS_OLD_ANSWERS to ("STATE_DISTURBED" to
-                "A response from an ended session still changed the app state. No old data could be recognised in it."),
+                "A response from an ended session still changes the app’s memory, but no old data was seen in it."),
             SampleApp.KEEPS_ERRORS to ("FAIL_FUNCTION" to
-                "Nothing from an ended session was seen, but the app did not handle its current data as expected."),
+                "Nothing from an ended session was seen, but the app did not handle the current user’s data as it should."),
             SampleApp.UNGUARDED_ERRORS to ("OLD_ERROR" to
-                "An error from an ended session entered the app state later. No private data was seen to move with it."),
+                "An error from an ended session reached the app’s memory. No private data was seen to move with it."),
         )
         for ((app, answer) in expected) {
             val results = stateResults(app) + unreadScreens()
@@ -182,8 +212,8 @@ class ClientReportTest {
             assertEquals(Verdict.FAIL, summary.verdict)
             val page = pages(results + unreadScreens()).getValue(Language.ENGLISH)
             assertTrue(page.answer(Layer.STATE).startsWith("Yes."))
-            assertTrue("Further checks passed" in page)
-            assertTrue("Fix the first difference described below" in page)
+            assertTrue("Additional tests passed" in page)
+            assertTrue("Fix the problem described below" in page)
         }
     }
 
@@ -202,16 +232,16 @@ class ClientReportTest {
     @Test
     fun `a leak in the state is not turned into a leak on the screen`() {
         val pages = pages(unguarded + unreadScreens())
-        assertEquals("Not checked. No device or emulator took part in this run.", pages.getValue(Language.ENGLISH).answer(Layer.SCREEN))
-        assertFalse("The screen showed" in pages.getValue(Language.ENGLISH) || "Shown on the screen" in pages.getValue(Language.ENGLISH))
+        assertEquals("Not checked, because this run used no phone or emulator.", pages.getValue(Language.ENGLISH).answer(Layer.SCREEN))
+        assertFalse("was on the screen" in pages.getValue(Language.ENGLISH) || "The screen showed" in pages.getValue(Language.ENGLISH) || "Shown on the screen" in pages.getValue(Language.ENGLISH))
         assertTrue(pages.getValue(Language.ARABIC).answer(Layer.STATE).startsWith("نعم."))
-        assertFalse("عرضت الشاشة" in pages.getValue(Language.ARABIC) || "المعروض على الشاشة" in pages.getValue(Language.ARABIC))
+        assertFalse("ظهرت على الشاشة" in pages.getValue(Language.ARABIC) || "المعروض على الشاشة" in pages.getValue(Language.ARABIC))
     }
 
     @Test
     fun `a leak on the screen is reported as one`() {
         val page = pages(correct + screenResults(temporary.newFolder().toPath(), leaking = setOf("A01", "A04"))).getValue(Language.ENGLISH)
-        assertEquals("Yes. The screen showed one person’s data while another person was signed in.", page.answer(Layer.SCREEN))
+        assertEquals("Yes. One person’s data was on the screen while another person was signed in.", page.answer(Layer.SCREEN))
         assertTrue(page.answer(Layer.STATE).startsWith("No."))
     }
 
@@ -223,20 +253,20 @@ class ClientReportTest {
             mapOf("verdict.PASS" to "Failed", "verdict.FAIL" to "Passed"),
             mapOf("answer.STATE.PASS" to "Yes. It did."),
             mapOf("answer.SCREEN.PASS" to "The screen looked fine."),
-            mapOf("count" to "Cases passed: {1} of {0}"),
+            mapOf("count" to "Tests passed: {1} of {0}"),
         )
         for (change in wrong) {
             val folder = folder(correct.filter { it.observation.caseId != "A08" } + stateResults(SampleApp.KEEPS_ERRORS).last { it.observation.caseId == "A08" } + cleanScreens)
             if ("answer.STATE.PASS" !in change) {
-                assertThrows("$change", ReportRejected::class.java) { folder.writeReports(listOf(Language.ENGLISH)) { Dictionary.load(it).with(change) } }
+                assertThrows("$change", ReportRejected::class.java) { folder.writeReport(listOf(Language.ENGLISH)) { Dictionary.load(it).with(change) } }
                 assertFalse(folder.path.resolve("report.en.html").exists())
             } else {
-                assertThrows(ReportRejected::class.java) { folder(correct + cleanScreens).writeReports(listOf(Language.ENGLISH)) { Dictionary.load(it).with(change) } }
+                assertThrows(ReportRejected::class.java) { folder(correct + cleanScreens).writeReport(listOf(Language.ENGLISH)) { Dictionary.load(it).with(change) } }
             }
         }
         val swapped = mapOf("fail.STATE.OTHER_USERS_DATA" to "بيانات {1} ظهرت لدى {0}.")
         assertThrows(ReportRejected::class.java) {
-            folder(unguarded + cleanScreens).writeReports(listOf(Language.ARABIC)) { Dictionary.load(it).with(swapped) }
+            folder(unguarded + cleanScreens).writeReport(listOf(Language.ARABIC)) { Dictionary.load(it).with(swapped) }
         }
     }
 
@@ -244,7 +274,7 @@ class ClientReportTest {
     fun `a text in the wrong language is noticed`() {
         val mixed = { language: Language -> Dictionary.load(language).with(mapOf("next.PASS" to "Keep going وتابع")) }
         for (language in Language.entries) {
-            assertThrows(ReportRejected::class.java) { folder(correct + cleanScreens).writeReports(listOf(language), mixed) }
+            assertThrows(ReportRejected::class.java) { folder(correct + cleanScreens).writeReport(listOf(language), mixed) }
         }
     }
 
@@ -296,14 +326,14 @@ class ClientReportTest {
         for ((attempt, layer) in listOf("A01-1" to Layer.STATE, "A06-2" to Layer.STATE, "A01-1" to Layer.SCREEN)) {
             val folder = folder(unguarded + screenResults(temporary.newFolder().toPath(), leaking = setOf("A01")))
             folder.edit { record -> record.withResult(attempt, layer) { it.copy(verdict = Verdict.PASS, reasonCode = REASON_OK, differences = emptyList()) } }
-            val refused = assertThrows(IllegalArgumentException::class.java) { folder.writeReports(listOf(Language.ENGLISH)) }
+            val refused = assertThrows(IllegalArgumentException::class.java) { folder.writeReport(listOf(Language.ENGLISH)) }
             assertTrue(refused.message, "its recording proves FAIL" in refused.message!!)
         }
         val excused = folder(unguarded + unreadScreens())
         excused.edit { record ->
             record.withResult("A01-1") { it.copy(verdict = Verdict.INCONCLUSIVE, reasonCode = REASON_FILE_MISSING, missing = listOf(REASON_FILE_MISSING), differences = emptyList()) }
         }
-        assertThrows(IllegalArgumentException::class.java) { excused.writeReports(listOf(Language.ENGLISH)) }
+        assertThrows(IllegalArgumentException::class.java) { excused.writeReport(listOf(Language.ENGLISH)) }
     }
 
     @Test
@@ -316,7 +346,7 @@ class ClientReportTest {
         for ((name, edit) in edits) {
             val folder = folder(correct + cleanScreens)
             folder.edit(edit)
-            assertThrows(name, IllegalArgumentException::class.java) { folder.writeReports(listOf(Language.ENGLISH)) }
+            assertThrows(name, IllegalArgumentException::class.java) { folder.writeReport(listOf(Language.ENGLISH)) }
         }
         val record = recordOf(correct)
         assertThrows(IllegalArgumentException::class.java) { record.copy(attachments = emptyList()) }
@@ -341,7 +371,7 @@ class ClientReportTest {
     fun `a lost picture takes back a pass, but not a failure`() {
         val folder = folder(correct + screenResults(temporary.newFolder().toPath(), leaking = setOf("A03")))
         for (caseId in listOf("A01", "A03")) folder.path.resolve("attachments/screen-$CARD-fixed-$caseId-1-3.png").deleteExisting()
-        val page = folder.writeReports(listOf(Language.ENGLISH)).single().readText()
+        val page = folder.writeReport(listOf(Language.ENGLISH)).readText()
         assertTrue("data-key=\"A01/A01-1/SCREEN/profile-card/fixed\" data-role=\"PRODUCT\" data-verdict=\"INCONCLUSIVE\" data-reason=\"EVIDENCE_FILE_MISSING\"" in page)
         assertTrue("data-key=\"A03/A03-1/SCREEN/profile-card/fixed\" data-role=\"PRODUCT\" data-verdict=\"FAIL\"" in page)
         assertTrue("Incomplete. Missing or changed files" in page)
@@ -359,19 +389,39 @@ class ClientReportTest {
         val results = correct + observeScreen(run, file, Subject("fixed", Role.PRODUCT, Verdict.PASS)) + cleanScreens.drop(1)
         val folder = folder(results)
         assertEquals(Verdict.INCONCLUSIVE, RunRecord.parse(folder.recordFile.readText()).observations.first { it.caseId == "A01" && it.layer == Layer.SCREEN }.verdict)
-        val page = folder.writeReports(listOf(Language.ENGLISH)).single().readText()
+        val page = folder.writeReport(listOf(Language.ENGLISH)).readText()
         assertTrue("Incomplete. Missing or changed files" in page)
         assertTrue("under the name it had", "A01-AFTER_OLD_RESPONSE.png" in page)
     }
 
     @Test
-    fun `an attachment with something that looks real is refused`() {
-        val file = Attachment("x", "attachments/x.json", AttachmentKind.SCREEN_READINGS, null)
-        for (content in listOf("mail me at someone@company.co.uk", "Authorization: Bearer abcdefgh12345678", "{\"password\": \"x\"}")) {
-            assertThrows(IllegalArgumentException::class.java) { SecretScan.requireClean(file, content.encodeToByteArray()) }
+    fun `private values are replaced, the same value everywhere by the same word`() {
+        val text = """{"user": "ali@company.co.uk", "note": "ali@company.co.uk, sara@mail.net", "h": "Authorization: Bearer abcdefgh12345678", "password": "x y"}"""
+        val expected = """{"user": "hidden-1", "note": "hidden-1, hidden-2", "h": "Authorization: Bearer hidden-3", "password": "hidden-4"}"""
+        assertEquals(expected to 4, Privacy.hide(text))
+        assertEquals("nothing is left to hide", expected to 0, Privacy.hide(expected))
+        for (harmless in listOf("signed in as someone@example.com", "user-b [syn:s1:r2] synthetic failure", "\"password\": \"\"")) {
+            assertEquals(harmless to 0, Privacy.hide(harmless))
         }
-        SecretScan.requireClean(file, "signed in as someone@example.com".encodeToByteArray())
-        SecretScan.requireClean(file, "user-b [syn:s1:r2] synthetic failure".encodeToByteArray())
+    }
+
+    @Test
+    fun `a screen with real addresses on it gets the same verdict without them`() {
+        for ((leaking, verdict) in listOf(emptySet<String>() to Verdict.PASS, setOf("A01") to Verdict.FAIL)) {
+            val source = temporary.newFolder().toPath()
+            screenResults(source, leaking)
+            val file = source.resolve("screen-A01.json")
+            file.writeText(file.readText().replace("User A", "ali@company.co.uk").replace("User B", "sara@company.co.uk"))
+            assertTrue("company.co.uk" in file.readText())
+            val run = readScreenRuns(source).first { it.first.caseId == "A01" }.first
+            val screen = observeScreen(run, file, Subject("fixed", Role.PRODUCT, Verdict.PASS))
+            assertEquals(verdict, screen.observation.verdict)
+            assertEquals(2, screen.hidden)
+            val folder = folder(correct + screen + cleanScreens.drop(1))
+            folder.writeReport(Language.entries)
+            val written = Files.walk(folder.path).use { files -> files.filter { Files.isRegularFile(it) }.toList() }
+            assertFalse(written.any { "company.co.uk" in Files.readAllBytes(it).toString(Charsets.ISO_8859_1) })
+        }
     }
 
     @Test
@@ -397,11 +447,11 @@ class ClientReportTest {
 
         val record = recordOf(now).copy(retestOf = comparison)
         val page = pages(now, record).getValue(Language.ENGLISH)
-        for (word in listOf("Fixed", "New failure", "Unchanged")) assertTrue(word, "<td>$word</td>" in page)
+        for (word in listOf("Fixed", "New problem", "Unchanged")) assertTrue(word, "<td>$word</td>" in page)
 
         val folder = folder(now, record)
         folder.path.resolve("attachments/state-$CARD-fixed-A01-1.json").deleteExisting()
-        val later = folder.writeReports(listOf(Language.ENGLISH)).single().readText()
+        val later = folder.writeReport(listOf(Language.ENGLISH)).readText()
         assertTrue("without its recording the case is no longer fixed", "A01/A01-1/STATE/$CARD: FAIL to INCONCLUSIVE" in later)
     }
 
@@ -422,7 +472,7 @@ class ClientReportTest {
         val page = pages(nothing).getValue(Language.ENGLISH)
         for (caseId in PLANNED_CASES) assertTrue(caseId, "data-key=\"$caseId/" in page)
         assertTrue("data-passed=\"0\" data-planned=\"8\"" in page)
-        assertFalse("a report without the app’s code cannot vouch for the accounts", "invented accounts and data" in page)
+        assertFalse("a report without the app’s code cannot vouch for the accounts", "made-up accounts" in page || "made up" in page)
     }
 
     // --- Reports on somebody's own app -------------------------------------------------------------------------------
@@ -430,15 +480,12 @@ class ClientReportTest {
     @Test
     fun `any app can have a report, in the language it was ordered in`() {
         val output = temporary.newFolder().toPath()
-        assertThrows("nobody chose a language", IllegalArgumentException::class.java) { reportOn(SampleApp.CORRECT, output, "") }
-        assertEquals("nothing is run or written before that", 0, output.toFile().list()!!.size)
-
         val before = reportOn(SampleApp.UNGUARDED, output.resolve("before"), "ar")
         assertEquals(listOf("report.ar.html"), before.toFile().list()!!.filter { it.endsWith(".html") })
         assertTrue(before.resolve("report.ar.html").readText().answer(Layer.STATE).startsWith("نعم."))
 
         val readings = temporary.newFolder().toPath().also { screenResults(it) }
-        val after = reportOn(SampleApp.CORRECT, output.resolve("after"), "both", before.resolve("results.json"), readings)
+        val after = reportOn(SampleApp.CORRECT, output.resolve("after"), "en", before.resolve("results.json"), readings)
         val page = after.resolve("report.en.html").readText()
         assertTrue(page.answer(Layer.STATE).startsWith("No.") && page.answer(Layer.SCREEN).startsWith("No."))
         assertTrue("<td>Fixed</td>" in page && "Shop" in page.substringBefore("<h1>") && "built from the source code" in page)
@@ -488,6 +535,6 @@ class ClientReportTest {
         val folder = folder(correct + cleanScreens)
         val moved = temporary.newFolder().toPath().resolve("moved")
         Files.move(folder.path, moved)
-        assertEquals(2, ReportFolder(moved).writeReports(Language.entries).size)
+        assertTrue(ReportFolder(moved).writeReport(Language.entries).exists())
     }
 }

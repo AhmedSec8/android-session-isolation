@@ -9,7 +9,7 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.system.exitProcess
 
-/** Writes reports from an existing record. Usage: --record=results.json --language=ar|en|both */
+/** Writes a report from an existing record. Usage: --record=results.json [--language=ar|en|both] */
 fun main(args: Array<String>) = reportErrors {
     val options = args.associate { it.substringBefore('=') to it.substringAfter('=', "") }
     val languages = Language.choice(options["--language"])
@@ -17,7 +17,7 @@ fun main(args: Array<String>) = reportErrors {
     readRecord(file)
     // The attachments and the pages are found relative to it, so a copy somewhere else is another run.
     require(file.name == "results.json") { "The record of a run is its results.json, not ${file.name}" }
-    ReportFolder(file.parent).writeReports(languages).forEach { println("Report: $it") }
+    println("Report: ${ReportFolder(file.parent).writeReport(languages)}")
 }
 
 fun readRecord(file: Path): RunRecord {

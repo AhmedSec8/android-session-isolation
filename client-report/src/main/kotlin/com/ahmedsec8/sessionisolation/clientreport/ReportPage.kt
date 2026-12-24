@@ -3,6 +3,8 @@ package com.ahmedsec8.sessionisolation.clientreport
 import com.ahmedsec8.sessionisolation.Scenario
 import com.ahmedsec8.sessionisolation.ScreenDevice
 import com.ahmedsec8.sessionisolation.Verdict
+import java.time.OffsetDateTime
+import java.util.Base64
 import java.util.Locale
 
 /** Text that is already safe to put into the page. */
@@ -45,8 +47,7 @@ internal class ReportPage(
     private val record: RunRecord,
     private val texts: Dictionary,
     private val lostFiles: Set<String>,
-    private val otherLanguage: Language?,
-    /** Pictures are embedded as well as linked, so a page that is sent on its own still shows them. */
+    /** Pictures are part of the page, so it can be sent as a single file. */
     private val embedded: (Attachment) -> String?,
 ) {
     private val files = record.attachments.associateBy { it.id }
@@ -54,11 +55,19 @@ internal class ReportPage(
     private val screen = LayerSummary(record, Layer.SCREEN)
     private val screenOnly = record.observations.none { it.layer == Layer.STATE && it.verdict != Verdict.NOT_RUN }
 
-    fun render(): String = buildString {
+    /** The page in one language. */
+    fun render(): String = document(listOf(this))
+
+    private val content: String by lazy {
         val language = texts.language
-        append("<!DOCTYPE html>\n<html lang=\"${language.code}\" dir=\"${language.direction}\"><head><meta charset=\"utf-8\" />")
-        append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />")
-        append("<title>${t("title")}</title><style>${stylesheet()}</style></head><body><main>")
+        buildString {
+            append("<main lang=\"${language.code}\" dir=\"${language.direction}\">")
+            sections()
+            append("</main>")
+        }
+    }
+
+    private fun StringBuilder.sections() {
         header()
         timelines()
         cases()
@@ -68,19 +77,17 @@ internal class ReportPage(
         additional()
         limits()
         aboutTheRun()
-        append("</main><script>addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>{d.open=true}))</script>")
-        append("</body></html>\n")
     }
 
     // --- Sections ----------------------------------------------------------------------------------------------------
 
     private fun StringBuilder.header() {
         append("<header>")
-        otherLanguage?.let { append("<p class=\"other\"><a href=\"${it.fileName}\">${t("other_language")}</a></p>") }
-        append("<p class=\"dim\">${isolated(record.project)} ${isolated(record.build.version)}${t("comma")} ${isolated(record.startedAt.take(10))}</p>")
+        val started = OffsetDateTime.parse(record.startedAt)
+        append("<p class=\"dim\">${t("header.about", isolated(record.project), isolated(record.build.version), day(started))}</p>")
         append("<h1>${t("h1")}</h1><div class=\"answers\">")
         for (summary in listOf(state, screen)) {
-            append("<section class=\"answer\" data-answer=\"${summary.layer}\"><h2>${t("layer.${summary.layer}")} ${chip(summary.verdict)}</h2>")
+            append("<section class=\"answer\" data-answer=\"${summary.layer}\"><h2 class=\"named\">${t("layer.${summary.layer}")} ${chip(summary.verdict)}</h2>")
             append("<p class=\"dim\">${t("layer.${summary.layer}.help")}</p>")
             append("<p class=\"lead\">${t("answer.${summary.layer}.${summary.answer}")}</p>")
             append("<p data-passed=\"${summary.passed}\" data-planned=\"${summary.planned.size}\">")
@@ -114,11 +121,9 @@ internal class ReportPage(
         val planned = own.filter { it.role == Role.PRODUCT && it.adapter == record.mainAdapter }
         val subject = planned.firstOrNull { it.verdict == Verdict.FAIL } ?: own.firstOrNull { it.verdict == Verdict.FAIL }
             ?: planned.firstOrNull() ?: return
-        append("<section><h2>${t("timeline.heading")}</h2><h3>${timelineTitle(subject)}</h3><p>${t("timeline.help")}</p>")
+        append("<section><h2>${t("timeline.heading")}</h2><h3>${timelineTitle(subject)}</h3><p>${t("session.help")}</p><p>${t("timeline.help")}</p>")
         own.filter { it.caseId == subject.caseId && it.attemptId == subject.attemptId && it.adapter == subject.adapter }.forEach { timeline(it) }
-        append("<p class=\"dim\">${t("session.help")}")
-        if (!screenOnly) append(" ${t("values.help", isolated("[syn:s1:r2]"), isolated("user-a"), isolated("user-b"))}")
-        append("</p></section>")
+        append("</section>")
     }
 
     private fun timelineTitle(subject: Observation): Html {
@@ -133,7 +138,7 @@ internal class ReportPage(
             Locale.ROOT, "inset-inline-start:%.2f%%;inline-size:%.2f%%",
             100.0 * (from - 1) / timeline.steps, 100.0 * (until - from) / timeline.steps,
         )
-        append("<figure><figcaption>${t("layer.${observation.layer}")} ${chip(observation.verdict)}</figcaption><div class=\"lanes\">")
+        append("<figure><figcaption class=\"named\">${t("layer.${observation.layer}")} ${chip(observation.verdict)}</figcaption><div class=\"lanes\">")
         for (lane in timeline.lanes) {
             append("<div class=\"lane-name\">${t("lane.${lane.name}")}</div><div class=\"lane\">")
             for (segment in lane.segments) {
@@ -162,11 +167,12 @@ internal class ReportPage(
 
     private fun StringBuilder.cases() {
         append("<section><h2>${t("cases.heading")}</h2>")
+        if (!screenOnly) append("<p>${t("values.help", isolated("[syn:s1:r2]"), isolated("user-a"), isolated("user-b"))}</p>")
+        val firstFailure = PLANNED_CASES.firstOrNull { id -> listOf(state, screen).any { it.verdicts[id] == Verdict.FAIL } }
         for (caseId in PLANNED_CASES) {
             val observations = record.observations
                 .filter { it.role == Role.PRODUCT && it.adapter == record.mainAdapter && it.caseId == caseId }
-            val worst = listOfNotNull(state.verdicts[caseId], screen.verdicts[caseId]).any { it == Verdict.FAIL }
-            append("<details class=\"case\"${if (worst) " open=\"open\"" else ""}><summary><h3>${isolated(caseId)} ${t("case.$caseId.title")}</h3><span class=\"chips\">")
+            append("<details class=\"case\"${if (caseId == firstFailure) " open=\"open\"" else ""}><summary><h3>${isolated(caseId)} ${t("case.$caseId.title")}</h3><span class=\"chips\">")
             for (summary in listOf(state, screen)) {
                 summary.verdicts[caseId]?.let { append("<span>${t("layer.${summary.layer}")} ${chip(it)}</span>") }
             }
@@ -181,11 +187,11 @@ internal class ReportPage(
     }
 
     private fun StringBuilder.observation(observation: Observation) {
-        append("<section class=\"observation\" ${attributes(observation)}><h4>${t("layer.${observation.layer}")}")
+        append("<section class=\"observation\" ${attributes(observation)}><h4 class=\"named\"><span>${t("layer.${observation.layer}")}")
         if (record.observations.count { it.role == observation.role && it.caseId == observation.caseId && it.layer == observation.layer && it.adapter == observation.adapter } > 1) {
             append("${t("comma")} ${t("case.attempt", isolated(observation.attemptId.substringAfter('-')))}")
         }
-        append(" ${chip(observation.verdict)}</h4><dl class=\"facts\">")
+        append("</span> ${chip(observation.verdict)}</h4><dl class=\"facts\">")
         fact("case.observed", Html("<span data-observed=\"\">${observed(observation)}</span>"))
         if (observation.verdict == Verdict.FAIL) failure(observation) else fact("case.recommendation", t(if (observation.reasonCode == REASON_NO_CODE) "recommendation.NO_CODE" else "recommendation.${observation.verdict}"))
         fact("case.evidence", evidence(observation))
@@ -231,29 +237,29 @@ internal class ReportPage(
         val (pictures, documents) = attached.partition { it.kind == AttachmentKind.SCREENSHOT }
         return Html(
             buildString {
-                for (file in documents) append("<p>${linked(file, t("evidence.${file.kind}"))}</p>")
                 if (pictures.isNotEmpty()) {
                     append("<div class=\"pictures\">")
                     pictures.forEach { append(picture(it)) }
                     append("</div>")
                     pictures.firstNotNullOfOrNull { it.uiLocale }
-                        ?.let { append("<p class=\"dim\">${t("evidence.image.language", isolated(it))}</p>") }
+                        ?.let { append("<p class=\"dim\">${t("evidence.image.language", languageName(it))}</p>") }
                 }
+                documents.forEach { append(recording(it)) }
             },
         )
     }
 
-    private fun linked(file: Attachment, content: Html): String =
-        if (file.id in lostFiles) t("evidence.lost", isolated(file.shownName)).markup
-        else "<a href=\"${escaped(file.path)}\">$content</a>"
+    /** Names the file instead of linking to it: a link would lead nowhere once the page is sent on its own. */
+    private fun recording(file: Attachment): String =
+        if (file.id in lostFiles) "<p class=\"lost\">${t("evidence.lost", isolated(file.shownName))}</p>"
+        else "<p class=\"dim\">${t("evidence.${file.kind}", isolated(file.path))}</p>"
 
     private fun picture(file: Attachment): String {
         val moment = t("checkpoint.${checkNotNull(file.checkpoint) { "${file.id} has no checkpoint" }}")
         val source = embedded(file)
         if (file.id in lostFiles || source == null) return "<figure class=\"lost\">${t("evidence.lost", isolated(file.shownName))}</figure>"
         val alt = texts["evidence.image.alt"].replace("{0}", texts["checkpoint.${file.checkpoint}"])
-        val image = Html("<img src=\"$source\" alt=\"${escaped(alt)}\" />")
-        return "<figure>${linked(file, image)}<figcaption>$moment</figcaption></figure>"
+        return "<figure><img src=\"$source\" alt=\"${escaped(alt)}\" /><figcaption>$moment</figcaption></figure>"
     }
 
     private fun StringBuilder.secondAdapter() {
@@ -291,8 +297,9 @@ internal class ReportPage(
     private fun StringBuilder.resultList(observations: List<Observation>, name: (Observation) -> Html) {
         append("<ul class=\"results\">")
         for (observation in observations) {
-            append("<li ${attributes(observation)}><div>${chip(observation.verdict)} <b>${name(observation)}</b></div>")
+            append("<li ${attributes(observation)}><div class=\"named\"><b>${name(observation)}</b> ${chip(observation.verdict)}</div>")
             append("<p data-observed=\"\">${observed(observation)}</p>")
+            append("<details><summary>${t("case.details")}</summary>")
             if (observation.verdict == Verdict.FAIL && observation.role != Role.COMPARISON) {
                 append("<dl class=\"facts\">")
                 failure(observation)
@@ -300,9 +307,8 @@ internal class ReportPage(
             }
             val file = observation.evidence.mapNotNull(files::get)
             val last = file.lastOrNull { it.kind == AttachmentKind.SCREENSHOT }
-            append("<details><summary>${t("case.evidence")}</summary>")
-            file.filter { it.kind != AttachmentKind.SCREENSHOT }.forEach { append("<p>${linked(it, t("evidence.${it.kind}"))}</p>") }
             if (last != null) append("<div class=\"pictures\">${picture(last)}</div>")
+            file.filter { it.kind != AttachmentKind.SCREENSHOT }.forEach { append(recording(it)) }
             append("</details></li>")
         }
         append("</ul>")
@@ -341,9 +347,10 @@ internal class ReportPage(
         if (screenOnly) {
             append("<li>${t("limits.screen_only")}</li>")
         } else {
-            append("<li>${t("limits.data")}</li><li>${t("limits.state")}</li>")
+            append("<li>${t("limits.state")}</li>")
+            if (record.observations.none { result -> Scenario.entries.any { it.needsTwoThreads && it.name == result.caseId } }) append("<li>${t("limits.one_thread")}</li>")
         }
-        if (screen.answer != "NOT_RUN") append("<li>${t("limits.screen")}</li><li>${t("limits.accounts")}</li>")
+        if (screen.answer != "NOT_RUN") append("<li>${t("limits.screen")}</li>")
         texts.list("limits").forEach { append("<li>${fill(it)}</li>") }
         append("</ul></section>")
         if (record.notes.isEmpty()) return
@@ -362,12 +369,13 @@ internal class ReportPage(
         val build = record.build
         append("<section><h2>${t("meta.heading")}</h2><dl class=\"facts\">")
         fact("meta.project", isolated(record.project))
-        fact("meta.build", Html("${isolated(build.version)} ${variant(build.variant)}"))
+        fact("meta.build", Html("${isolated(build.version)}${t("comma")} ${variant(build.variant)}"))
         val dirty = if (build.uncommittedChanges == true) " ${t("meta.revision.dirty")}" else ""
-        fact("meta.revision", Html("${build.revision?.let(::isolated) ?: t("meta.revision.none")}$dirty"))
+        fact("meta.revision", Html("${build.revision?.take(SHORT_REVISION)?.let(::isolated) ?: t("meta.revision.none")}$dirty"))
         fact("meta.run", isolated(record.runId))
-        fact("meta.time", isolated(record.startedAt))
-        fact("meta.zone", isolated(record.timeZone))
+        val started = OffsetDateTime.parse(record.startedAt)
+        val time = String.format(Locale.ROOT, "%02d:%02d", started.hour, started.minute)
+        fact("meta.time", Html("${day(started)}${t("comma")} ${isolated(time)} (${isolated(record.timeZone)})"))
         fact("meta.environment", isolated(record.environment))
         val devices = record.devices.map(::device)
         fact("meta.device", if (devices.isEmpty()) t("meta.device.none") else Html(devices.joinToString("<br />")))
@@ -376,7 +384,7 @@ internal class ReportPage(
         record.repeatCommand?.let { command ->
             append("<h2>${t("repeat.heading")}</h2>")
             for ((key, option) in listOf("repeat.state" to "", "repeat.device" to " -Pdevice")) {
-                append("<p>${t(key)}</p><pre dir=\"ltr\"><bdi>${escaped(command)} -Planguage=${texts.language.code}$option</bdi></pre>")
+                append("<p>${t(key)}</p><pre dir=\"ltr\"><bdi>${"$command$option".split(' ').joinToString(" ") { "<span class=\"whole\">${escaped(it)}</span>" }}</bdi></pre>")
             }
         }
         append("</section>")
@@ -385,7 +393,7 @@ internal class ReportPage(
     private fun device(device: ScreenDevice): String = t(
         "device.text",
         isolated(listOf(device.manufacturer, device.model).filter { it != "unknown" }.joinToString(" ")), isolated(device.android),
-        t(if (device.emulator) "device.emulator" else "device.physical"), isolated(device.locale),
+        t(if (device.emulator) "device.emulator" else "device.physical"), languageName(device.locale),
     ).markup
 
     // --- Building blocks ---------------------------------------------------------------------------------------------
@@ -396,6 +404,13 @@ internal class ReportPage(
         append("data-reason=\"${observation.reasonCode}\" data-differences=\"${differencesFact(observation)}\" ")
         append("data-value=\"${escaped(observation.firstDifference?.value ?: "")}\" data-evidence=\"${escaped(observation.evidence.joinToString(" "))}\"")
     }
+
+    private fun day(date: OffsetDateTime) =
+        Html("<span class=\"whole\">${t("date", isolated(date.dayOfMonth), t("month.${date.monthValue}"), isolated(date.year))}</span>")
+
+    /** What the language of the tested app is called in the language of the report. */
+    private fun languageName(tag: String): Html =
+        isolated(Locale.forLanguageTag(tag).getDisplayLanguage(Locale.forLanguageTag(texts.language.code)).ifEmpty { tag })
 
     private fun chip(verdict: Verdict) = "<span class=\"verdict $verdict\" data-chip=\"$verdict\">${t("verdict.$verdict")}</span>"
 
@@ -416,10 +431,47 @@ internal class ReportPage(
         return Html(PLACEHOLDER.replace(escaped(text).markup) { match -> placeholders[match.groupValues[1]]?.markup ?: match.value })
     }
 
-    private fun stylesheet(): String =
-        checkNotNull(ReportPage::class.java.getResource("/client-report/report.css")) { "report.css is missing" }.readText()
+    companion object {
+        private const val SHORT_REVISION = 12
+        private val PLACEHOLDER = Regex("\\{(\\w+)\\}")
+        private const val SCRIPT = "addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>{d.open=true}));" +
+            "addEventListener('click',e=>e.target.closest('.pictures figure')?.classList.toggle('large'))"
 
-    private companion object {
-        val PLACEHOLDER = Regex("\\{(\\w+)\\}")
+        /** One file with everything in it. With two languages the reader switches between them at the top, without a script. */
+        fun document(pages: List<ReportPage>): String = buildString {
+            val languages = pages.map { it.texts.language }
+            val first = languages.first()
+            append("<!DOCTYPE html>\n<html lang=\"${first.code}\" dir=\"${first.direction}\"><head><meta charset=\"utf-8\" />")
+            append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />")
+            append("<title>${pages.first().t("title")}</title><style>${languages.joinToString("", transform = ::fonts)}${text("report.css")}</style></head><body>")
+            if (languages.size > 1) {
+                for (language in languages) {
+                    val chosen = if (language == first) " checked=\"checked\"" else ""
+                    append("<input class=\"switch\" type=\"radio\" name=\"language\" id=\"show-${language.code}\"$chosen />")
+                }
+                append("<nav class=\"languages\">")
+                for (language in languages) append("<label for=\"show-${language.code}\" lang=\"${language.code}\">${language.ownName}</label>")
+                append("</nav>")
+            }
+            pages.forEach { append(it.content) }
+            append("<script>$SCRIPT</script></body></html>\n")
+        }
+
+        /** The same letters on every computer and phone. Without this each of them would pick an Arabic font of its own. */
+        private fun fonts(language: Language): String {
+            val (family, regular, semiBold) = when (language) {
+                Language.ARABIC -> Triple("IBM Plex Sans Arabic", "IBMPlexSansArabic-Regular", "IBMPlexSansArabic-SemiBold")
+                Language.ENGLISH -> Triple("IBM Plex Sans", "IBMPlexSans-Regular-Latin1", "IBMPlexSans-SemiBold-Latin1")
+            }
+            return listOf(400 to regular, 600 to semiBold).joinToString("") { (weight, file) ->
+                val data = Base64.getEncoder().encodeToString(resource("fonts/$file.woff2"))
+                "@font-face{font-family:\"$family\";font-weight:$weight;src:url(data:font/woff2;base64,$data) format(\"woff2\")}\n"
+            }
+        }
+
+        private fun text(name: String): String = resource(name).decodeToString()
+
+        private fun resource(name: String): ByteArray =
+            checkNotNull(ReportPage::class.java.getResourceAsStream("/client-report/$name")) { "$name is missing" }.use { it.readBytes() }
     }
 }

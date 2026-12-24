@@ -13,8 +13,8 @@ android {
         applicationId = "com.ahmedsec8.sessiondemo"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -66,6 +66,3 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
-
-// A client report asks for its language first and only then keeps a device busy.
-tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach { mustRunAfter(":evidence:checkReportLanguage") }

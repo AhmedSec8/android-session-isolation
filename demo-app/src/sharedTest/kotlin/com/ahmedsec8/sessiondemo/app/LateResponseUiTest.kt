@@ -23,7 +23,7 @@ import org.junit.runner.RunWith
  * The case numbers are those of the client report; every reading is written down by [ScreenEvidence].
  */
 @RunWith(AndroidJUnit4::class)
-class LateResponseUiTest {
+open class LateResponseUiTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 

@@ -27,7 +27,7 @@ Every run starts the same way: A signs in, loads, and the state is read. This is
 | | `BEFORE_SIGN_OUT_WRITE` | while sign-out, on a second thread, is stopped just before it clears the state | a check made outside the lock that protects the write |
 | | `AFTER_SIGN_OUT_WRITE` | the same, stopped just after it cleared the state | a session counter advanced too late |
 
-A01 to A08 are the planned cases of the client report. The rest are reported there as additional checks.
+A01 to A08 are the main tests of the client report. The rest are reported there as additional tests. The two-thread scenarios run only if the app can change its session or its state off the main thread; for any other app they would report a problem it cannot have.
 
 The driver answers every follow-up request too, so an app that needs several answers before it writes is tested at the same points.
 
@@ -40,6 +40,35 @@ In A08 the backend fails every request until the app stops trying, however long 
 After each step the app gets 30 seconds of virtual time to react, and the exposed state is read independently of the recorder. Work on a real dispatcher such as `Dispatchers.IO` gets up to a second of real time as well. If it still has not ended, or the app is busy with anything else when an old response arrives, a change in that moment is not blamed on the response: the scenario ends `INCONCLUSIVE`, unless data of the wrong session was recognised.
 
 In the two-thread scenarios a correct app may hold a lock that keeps the two sides apart. The driver accepts that only when the JVM reports one thread as waiting for a lock owned by the other. A thread that is merely slow does not count. Without a lock, sign-out resumes only when the coroutines that handle the response have ended.
+
+## Fixes that look right and are not
+
+There are 14 scenarios. In twelve of them the session ends at a different point of an answer’s way into the state, because a fix can be safe at eleven of them and leak at the twelfth. The other two check that valid updates, errors and retries still work, because an app that ignores everything would pass the first twelve. The tool is tested against fixes that look right and are not:
+
+| Approach | What goes wrong |
+|---|---|
+| **Compare the session generation atomically** | nothing: `PASS` in all 14 |
+| **One lock around the check and the write** | nothing: `PASS` in all 14 |
+| No check | leaks everywhere, except when the response is written before sign-out clears the state |
+| Compare the user id | leaks when the same user signs back in |
+| Drop a response if a newer request exists | leaks until the next session has made its first request, and when the session switches during the write |
+| Combine the two checks above | leaks only when the same user is back and nothing has loaded yet |
+| Take any answer while the screen is loading | leaks only while the next user is waiting |
+| Guard data, but not errors | leaks only when the old request fails |
+| Check the session, then write | leaks only when the session switches between the two steps |
+| Check the session, wait or parse in the background, then write | leaks if the user signs out in the meantime, even on one thread |
+| Check the session, then lock and write | leaks only when sign-out is about to clear the state |
+| Advance the session counter after clearing the state | leaks only when sign-out has just cleared the state |
+| Guard the state, but not a memory cache | leaks as soon as the cache is shown again |
+| Write, notice the mistake, restore at once | leaks for one write, which an ordinary collector never sees |
+| Block late responses, but never clear on sign-out | leaks everywhere |
+| Keep the first answer of a session, ignore the rest | leaks nowhere, but drops valid updates |
+| Isolate sessions, but swallow errors | leaks nowhere, but a current error is never shown |
+| Cancel the request on sign-out | leaks if the client ignores cancellation. If it honours it, `FAIL` when the session switches during the write and `INCONCLUSIVE` wherever the response never arrives to be tested |
+
+The technical report shows the verdict for each of the 425 runs. Three of the scenarios need a second thread.
+
+[`RealHttpTest`](../evidence/src/test/kotlin/com/ahmedsec8/sessionisolation/evidence/RealHttpTest.kt) repeats the main case with OkHttp, a loopback server and real threads, to show that the defect is not an artefact of the simulation.
 
 ## Response delivery
 
@@ -96,6 +125,7 @@ A file of readings describes one case. Its name starts with `screen-` and ends w
 }
 ```
 
+- `./gradlew screenReport -Preadings=<folder>` turns a folder of such files into a client report. Real e-mail addresses, tokens and passwords in them are replaced with `hidden-1`, `hidden-2` and so on.
 - `markers` are texts that only this session may show. `shown` holds what was visible, under names of your choice.
 - A reading can name a picture in the same folder: `"screenshot": "after-sign-out.png"`.
 - A01 needs the moments `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_SHOWN`, `AFTER_OLD_RESPONSE`. A04 needs `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_WAITING`, `AFTER_OLD_RESPONSE`, `NEXT_USER_SHOWN`. Both need a second session, `B1`, with another user.
@@ -109,6 +139,25 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 - [`OrdinaryAppsTest`](../testkit/src/test/kotlin/com/ahmedsec8/sessionisolation/OrdinaryAppsTest.kt) holds common correct ways to write a screen, which must never `FAIL`, next to small defects in them, which must not `PASS`. Most of them come from reviews that found the tool wrong.
 - One-thread runs are repeated and must give an identical trace. Two-thread runs are repeated 100 times and must give the same verdict; their event order may vary when threads compete for a lock.
 - Every trace is searched for implementation names, to keep the judge blind.
+
+## Good to know
+
+**What is covered**
+
+- One `StateFlow` per run. If a screen has several, write an adapter for each.
+- Complete markers and user names in the text your adapter renders. Put every field that can show data into that text, and leave out what changes by itself, such as a clock. A shortened preview or a counter is still noticed in the one-thread scenarios, because the text changes while nothing else happens.
+- The orders of events listed above. `DURING_RESPONSE_WRITE` interrupts the first write that carries an old answer; if an app writes several, for example from parallel requests, the later ones are not raced.
+
+**If your app …**
+
+- **works on another dispatcher:** if it takes one from outside, give it `environment.backgroundDispatcher`, which is exact. Real ones such as `Dispatchers.IO` work too and get up to a second at each step. A collector that never ends and runs on one, for example through `flowOn(Dispatchers.Default)`, makes the scenario `INCONCLUSIVE`.
+- **protects itself only by cancelling requests at sign-out:** by default the fake backend answers cancelled requests too, as many callback bridges do, and the app fails. If your client really drops them, pass `delivery = DeliveryMode.HONOURS_CANCELLATION`. Most scenarios then end `INCONCLUSIVE`, because what never arrives cannot be tested.
+- **puts its own time limit on requests:** make `settleBudget` shorter than that limit, for example `2.seconds`. A request that timed out before the old response came proves nothing.
+- **signs out by itself after a while, or polls:** switch that off for the test.
+- **shows errors in a snackbar, or has no loading indicator:** `SINGLE_SESSION` ends `INCONCLUSIVE`. The other scenarios are not affected.
+- **finishes signing out later, in a coroutine:** the two-thread scenarios end `INCONCLUSIVE`.
+
+Coroutines that start at launch or at sign-in are taken to be collectors. If one of them acts on old data after more than 30 seconds of virtual time, that goes unnoticed. An app that blocks the calling thread forever blocks the test; a JUnit timeout helps.
 
 ## Decisions worth questioning
 

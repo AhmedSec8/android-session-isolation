@@ -25,10 +25,10 @@ internal object ReportCheck {
     /** Written down here a second time on purpose. If a dictionary swaps two verdicts, this does not swap with it. */
     private val VERDICT_WORDS: Map<Language, Map<Verdict, String>> = mapOf(
         Language.ARABIC to mapOf(
-            Verdict.PASS to "اجتاز",
-            Verdict.FAIL to "أخفق",
+            Verdict.PASS to "نجح",
+            Verdict.FAIL to "فشل",
             Verdict.INCONCLUSIVE to "غير محسوم",
-            Verdict.NOT_RUN to "لم يُنفّذ",
+            Verdict.NOT_RUN to "لم يُشغَّل",
         ),
         Language.ENGLISH to mapOf(
             Verdict.PASS to "Passed",

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Session demo</string>
-    <string name="intro">Sign in as user A, refresh, then switch to user B before the response arrives.</string>
+    <string name="intro">1. Sign in as User A\n2. Refresh on a slow network\n3. Sign out, then sign in as User B\n4. Deliver the delayed response\nWhose profile is on the screen now?</string>
     <string name="variant_vulnerable">Vulnerable</string>
     <string name="variant_fixed">Fixed</string>
     <string name="signed_in_as">Signed in as</string>
@@ -12,8 +12,8 @@
     <string name="status_loading">Loading…</string>
     <string name="status_ready">Up to date</string>
     <string name="wrong_owner">This profile belongs to someone else.</string>
-    <string name="sign_in_a">Sign in as user A</string>
-    <string name="sign_in_b">Sign in as user B</string>
+    <string name="sign_in_a">Sign in as User A</string>
+    <string name="sign_in_b">Sign in as User B</string>
     <string name="slow_refresh">Refresh on a slow network</string>
     <string name="sign_out">Sign out</string>
     <string name="deliver">Deliver the delayed response</string>

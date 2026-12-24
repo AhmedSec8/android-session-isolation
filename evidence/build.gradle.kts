@@ -58,20 +58,10 @@ val report = tasks.register<JavaExec>("report") {
     outputs.upToDateWhen { false }
 }
 
-/** Runs before anything slow, so a missing choice does not cost a device run first. */
-val checkReportLanguage = tasks.register("checkReportLanguage") {
-    val language = providers.gradleProperty("language")
-    doLast {
-        if (language.orNull !in setOf("ar", "en", "both")) {
-            throw GradleException("Choose the language of the report: -Planguage=ar, -Planguage=en or -Planguage=both")
-        }
-    }
-}
-
-/** Asks for the language every time. A report in a language nobody chose is not what the client ordered. */
+/** A report on the demo app. Without -Planguage it has both languages, and the reader chooses. */
 tasks.register<JavaExec>("clientReport") {
     group = "client report"
-    description = "Runs the planned cases and writes a client report: -Planguage=ar|en|both [-Pdevice] [-Psubject=vulnerable] [-PretestOf=<results.json>]"
+    description = "Runs the main tests and writes a client report: [-Planguage=ar|en] [-Pdevice] [-Psubject=vulnerable] [-PretestOf=<results.json>]"
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "com.ahmedsec8.sessionisolation.evidence.ClientRunKt"
 
@@ -83,12 +73,11 @@ tasks.register<JavaExec>("clientReport") {
     val base = root.projectDirectory.asFile
     val output = root.buildDirectory.dir("client-reports").get().asFile
     val projectVersion = rootProject.version.toString()
-    dependsOn(checkReportLanguage)
     if (onDevice) dependsOn(":demo-app:connectedDebugAndroidTest")
     val screen = if (onDevice) screenEvidence.asFile.path else ""
     argumentProviders.add {
         listOf(
-            "--language=${language.get()}",
+            "--language=${language.getOrElse("")}",
             "--subject=${subject.getOrElse("")}",
             "--retest-of=${retestOf.map { base.resolve(it).path }.getOrElse("")}",
             "--screen=$screen",

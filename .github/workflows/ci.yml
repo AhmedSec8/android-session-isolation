@@ -35,7 +35,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # Fails if any verdict differs from its prediction: FAIL before the fix, PASS after it, INCONCLUSIVE without evidence.
       # --continue still writes the report when some other check has failed.
-      - run: ./gradlew verify clientReport -Planguage=both --continue
+      - run: ./gradlew verify clientReport --continue
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -69,8 +69,8 @@ jobs:
           disable-animations: true
           # The whole way of a client: a report on the broken build, then the retest of the fixed one that refers to it.
           script: |
-            ./gradlew clientReport -Planguage=both -Pdevice -Psubject=vulnerable
-            ./gradlew verify clientReport -Planguage=both -Pdevice -PretestOf="$(ls build/client-reports/*-vulnerable/results.json)" --continue
+            ./gradlew clientReport -Pdevice -Psubject=vulnerable
+            ./gradlew verify clientReport -Pdevice -PretestOf="$(ls build/client-reports/*-vulnerable/results.json)" --continue
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

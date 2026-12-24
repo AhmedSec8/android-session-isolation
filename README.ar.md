@@ -1,0 +1,147 @@
+<div dir="rtl">
+
+# أداة عزل الجلسات في تطبيقات أندرويد
+
+[English](README.md)
+
+أداة Kotlin تجيب عن سؤال واحد: **هل يمكن لرد قديم أن يكتب فوق بيانات المستخدم الحالي بعد تسجيل الخروج؟**
+
+يطلب المستخدم الأول تحديث بياناته على شبكة بطيئة، ثم يسجّل خروجه، ويدخل مستخدم آخر من الجهاز نفسه. بعدها يصل رد الأول. كثير من التطبيقات لا يسأل: لمن هذا الرد؟
+
+| قبل الإصلاح | بعد الإصلاح |
+|---|---|
+| ![دخل المستخدم الثاني وظهر ملف الأول](docs/images/demo-vulnerable.png) | ![دخل المستخدم الثاني وظهر ملفه هو](docs/images/demo-fixed.png) |
+
+الصورتان من اختبار الواجهة في هذا المستودع، بعد الخطوات نفسها على محاكي أندرويد 14.
+
+## جرّبها
+
+**على الهاتف:** ثبّت [session-demo.apk](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/session-demo.apk) واتبع الخطوات الأربع الظاهرة على الشاشة. يعمل التطبيق دون إنترنت، بالعربية والإنجليزية حسب لغة الهاتف.
+
+**في المتصفح:** افتح تقريرًا جاهزًا: [قبل الإصلاح](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-before-fix.html) أو [بعد الإصلاح](https://github.com/AhmedSec8/android-session-isolation/releases/latest/download/sample-report-after-fix.html).
+
+**على الحاسوب،** مع Java 17 أو أحدث:
+
+</div>
+
+```sh
+git clone https://github.com/AhmedSec8/android-session-isolation.git
+cd android-session-isolation
+./gradlew clientReport
+```
+
+<div dir="rtl">
+
+يشغّل هذا الأمر الاختبارات على التطبيق التجريبي، ثم يطبع مكان التقرير. على ويندوز اكتب `gradlew` بدل `./gradlew`.
+
+## استخدمها في تطبيقك
+
+**1. أضف الأداة.** أضف JitPack إلى المستودعات في `settings.gradle.kts`:
+
+</div>
+
+```kotlin
+maven("https://jitpack.io")
+```
+
+<div dir="rtl">
+
+ثم أضف هذا السطر في الوحدة التي فيها الـ ViewModel:
+
+</div>
+
+```kotlin
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.5.0")
+```
+
+<div dir="rtl">
+
+**2. اربط الـ ViewModel.** أعطه الحالة والـ scope ومصدر البيانات من الاختبار، ومرّر إليه ثلاثة أوامر:
+
+</div>
+
+```kotlin
+class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
+    private val model = InboxViewModel(
+        fetchMessage = environment.backend::respond,
+        inbox = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" },
+        scope = environment.scope,
+    )
+
+    override fun signIn(login: SyntheticLogin) = model.signIn(login.user, login.token)
+    override fun signOut() = model.signOut()
+    override fun requestData() = model.refresh()
+    override fun exposedState() = model.state.value
+}
+```
+
+<div dir="rtl">
+
+**3. اختبره.**
+
+</div>
+
+```kotlin
+@Test
+fun inboxIsIsolated() = assertSessionIsolated { InboxSubject(it) }
+```
+
+<div dir="rtl">
+
+يعمل كاختبار وحدة عادي ويستغرق نحو ثانية. إذا تسرّب شيء، تذكر الرسالة الموقف الذي حدث فيه وما كان في الحالة.
+
+إذا كان تطبيقك يغيّر الجلسة أو الحالة من خارج الخيط الرئيسي أيضًا، فاكتب `assertSessionIsolated(severalThreads = true)`. عندها تعمل ثلاثة سيناريوهات إضافية.
+
+## تقرير العميل
+
+</div>
+
+```kotlin
+@Test
+fun reportForTheClient() {
+    writeClientReport(project = "Shop", version = "1.4.0") { InboxSubject(it) }
+}
+```
+
+<div dir="rtl">
+
+يكتب هذا ملفًا واحدًا هو `build/client-reports/<run>/report.html`. يبدأ التقرير بالجواب، ويمكن إرساله كما هو أو طباعته. فيه العربية والإنجليزية، ويختار القارئ اللغة من أعلى الصفحة. إذا طلب العميل لغة واحدة فأضف `language = "ar"` أو `language = "en"`.
+
+| بالعربية | بالإنجليزية |
+|---|---|
+| ![تقرير العميل بالعربية](docs/images/client-report-ar.png) | ![تقرير العميل بالإنجليزية](docs/images/client-report-en.png) |
+
+يفصل التقرير بين جوابين: ما كان في ذاكرة التطبيق، وما ظهر فعلًا على الشاشة. وبعد الإصلاح، مرّر ملف `results.json` السابق في `retestOf` لتظهر المقارنة بين التشغيلين.
+
+## الخلل والإصلاح
+
+هذا الكود يمسح الحالة عند الخروج ويكتب كتابة ذرّية، ومع ذلك يسرّب:
+
+</div>
+
+```kotlin
+val profile = api.loadProfile(token)
+state.update { it.copy(profile = profile) }
+```
+
+<div dir="rtl">
+
+الإصلاح يعطي كل دخول وكل خروج رقمًا جديدًا، ويحفظ الرقم داخل الحالة نفسها، ويقارنه في الخطوة نفسها التي يكتب فيها:
+
+</div>
+
+```kotlin
+state.update { current ->
+    if (current.generation == asking.generation) current.copy(profile = profile) else current
+}
+```
+
+<div dir="rtl">
+
+## نطاق الأداة
+
+تفحص الأداة `StateFlow` واحدًا في كل مرة، من خلال كود التطبيق. وإذا لم يكن الكود متاحًا، يمكنها الحكم على ما ظهر على الشاشة. لا يدخل في نطاقها الملفات وقواعد البيانات والإشعارات وجلسات الخادم. التفاصيل في [docs/METHOD.md](docs/METHOD.md) بالإنجليزية.
+
+كل البيانات وهمية ومحلية. الترخيص: [MIT](LICENSE).
+
+</div>

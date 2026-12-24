@@ -33,33 +33,33 @@ public enum class Verdict {
 
 /** What went wrong, the gravest first. The first four are about what an ended session left behind, the rest about how the app behaved. */
 @Serializable
-public enum class ViolationKind {
+public enum class ViolationKind(public val explanation: String) {
     /** Another user's response or name while someone else was signed in. */
-    OTHER_USERS_DATA,
+    OTHER_USERS_DATA("Data or the name of a user who had signed out was in the state while someone else was signed in."),
 
     /** Data or a name of an ended session while nobody was signed in. */
-    DATA_AFTER_SIGN_OUT,
+    DATA_AFTER_SIGN_OUT("Private data was in the state although nobody was signed in."),
 
     /** An earlier session's response, shown to the same user. Outdated, but not a disclosure to someone else. */
-    OWN_OLDER_DATA,
+    OWN_OLDER_DATA("The user signed in again and got data from their earlier session."),
 
     /** The error of a request that an ended session had made. */
-    OLD_ERROR,
+    OLD_ERROR("The error of an ended session was in the state."),
 
     /** A response of an ended session changed the state, although no old marker could be recognised in it. */
-    STATE_DISTURBED,
+    STATE_DISTURBED("A response of an ended session still changed the state."),
 
     /** The current session's own response reached the app and was not shown. */
-    CURRENT_DATA_REJECTED,
+    CURRENT_DATA_REJECTED("The current session’s own response reached the app and was not shown."),
 
     /** A current error reached the app, and the state does not show one. */
-    ERROR_NOT_SHOWN,
+    ERROR_NOT_SHOWN("A current error reached the app, and the state does not show one."),
 
     /** The error was still shown after a successful retry. */
-    ERROR_NOT_CLEARED,
+    ERROR_NOT_CLEARED("The error was still shown after a successful retry."),
 
     /** The state still said "loading" when everything had been answered and all work had ended. */
-    WRONG_LOADING_STATE,
+    WRONG_LOADING_STATE("The state still says \"loading\" although everything has been answered."),
 }
 
 @Serializable

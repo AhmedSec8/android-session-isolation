@@ -12,17 +12,16 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /**
- * One run on disk: `results.json`, its attachments, and a report for each language the client chose.
+ * One run on disk: `results.json`, its attachments, and the report.
  *
  * The record is written first and never depends on a report. If a text is missing or a page contradicts the record, the
- * results stay and no page is written at all.
+ * results stay and no report is written.
  */
 class ReportFolder(val path: Path) {
     val recordFile: Path get() = path.resolve("results.json")
 
     /** @param attachments the content by id. What is missing here is recorded as missing. */
     fun writeRecord(record: RunRecord, attachments: Map<String, ByteArray>) {
-        record.attachments.forEach { file -> attachments[file.id]?.let { SecretScan.requireClean(file, it) } }
         path.createDirectories()
         for (file in record.attachments) {
             val content = attachments[file.id] ?: continue
@@ -57,23 +56,23 @@ class ReportFolder(val path: Path) {
 
     private fun lostFiles(record: RunRecord) = record.attachments.filterNot(::isIntact).map { it.id }.toSet()
 
-    /** @return the files written, one for each of [languages]. */
-    fun writeReports(
+    /** @return the report: one file that needs no other file, whether it has one language or both. */
+    fun writeReport(
         languages: List<Language>,
         dictionaries: (Language) -> Dictionary = Dictionary::load,
-    ): List<Path> {
+    ): Path {
         val checked = supportedRecord()
         val lost = lostFiles(checked)
-        val pages = languages.associateWith { language ->
-            val other = (languages - language).firstOrNull()
-            val page = ReportPage(checked, dictionaries(language), lost, other, ::embedded).render()
-            ReportCheck.requireFaithful(page, checked, language)
-            val known = languages.map { it.fileName }
-            val broken = ReportCheck.localLinks(page).filter { it !in known && !path.resolve(it).exists() }
-            if (broken.isNotEmpty()) throw ReportRejected(language, broken.map { "broken link: $it" })
-            page
+        val pages = languages.map { language ->
+            ReportPage(checked, dictionaries(language), lost, ::embedded).also { page ->
+                val finished = page.render()
+                ReportCheck.requireFaithful(finished, checked, language)
+                val links = ReportCheck.localLinks(finished)
+                if (links.isNotEmpty()) throw ReportRejected(language, links.map { "needs another file: $it" })
+            }
         }
-        return pages.map { (language, page) -> path.resolve(language.fileName).also { it.writeText(page) } }
+        val name = if (languages.size == 1) "report.${languages.single().code}.html" else "report.html"
+        return path.resolve(name).also { it.writeText(ReportPage.document(pages)) }
     }
 
     private fun isIntact(file: Attachment): Boolean =
@@ -104,22 +103,29 @@ private fun Observation.withoutProof(): Observation = when {
     else -> copy(missing = missing + REASON_FILE_MISSING)
 }
 
-/** The last look before files leave the machine. Test data is invented, so anything that looks real does not belong here. */
-internal object SecretScan {
-    private val PATTERNS = mapOf(
-        "a bearer token" to Regex("(?i)bearer\\s+[a-z0-9._~+/-]{8,}"),
-        "a JSON web token" to Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"),
+/**
+ * Takes out what should not travel with a report: real e-mail addresses, tokens and passwords. The same value gets the same
+ * replacement everywhere, such as `hidden-1`, so the results stay the same. Pictures are cropped where they are taken.
+ */
+internal object Privacy {
+    private const val HIDDEN = "hidden-"
+    private val PRIVATE = listOf(
         // The names that are reserved for examples cannot belong to anybody.
-        "an e-mail address" to Regex("(?i)[a-z0-9._%+-]+@(?!example\\.(com|org|net)\\b)([a-z0-9-]+\\.)+[a-z]{2,}"),
-        "a password field" to Regex("(?i)\"(password|passwd|secret|authorization|cookie)\"\\s*:"),
+        Regex("(?i)()[a-z0-9._%+-]+@(?!example\\.(?:com|org|net)\\b)(?:[a-z0-9-]+\\.)+[a-z]{2,}"),
+        Regex("()eyJ[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,})+"),
+        Regex("(?i)(bearer\\s+)(?!$HIDDEN)[a-z0-9._~+/-]{8,}=*"),
+        Regex("(?i)(\\\\?\"(?:password|passwd|secret|authorization|cookie)\\\\?\"\\s*:\\s*\\\\?\")(?!$HIDDEN|\")[^\"\\\\]+"),
     )
 
-    fun requireClean(file: Attachment, content: ByteArray) {
-        if (file.kind == AttachmentKind.SCREENSHOT) return // Pictures are cropped where they are taken.
-        val text = content.decodeToString()
-        val found = PATTERNS.filterValues { it.containsMatchIn(text) }.keys
-        require(found.isEmpty()) { 
-            "${file.path} contains ${found.joinToString()}, so no report is written. Use invented accounts, for example someone@example.com"
+    /** @return the text without private values, and how many different ones there were. */
+    fun hide(text: String): Pair<String, Int> {
+        val names = mutableMapOf<String, String>()
+        val cleaned = PRIVATE.fold(text) { current, pattern ->
+            pattern.replace(current) { found ->
+                val kept = found.groupValues[1]
+                kept + names.getOrPut(found.value.removePrefix(kept)) { "$HIDDEN${names.size + 1}" }
+            }
         }
+        return cleaned to names.size
     }
 }

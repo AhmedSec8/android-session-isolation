@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -11,8 +12,12 @@ group = "com.ahmedsec8.sessionisolation"
 version = rootProject.version
 
 kotlin {
+    // Built so that projects on Kotlin 2.2 can use it, which is what the Android Gradle plugin 9 brings.
+    coreLibrariesVersion = "2.2.20"
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
+        languageVersion = KotlinVersion.KOTLIN_2_2
+        apiVersion = KotlinVersion.KOTLIN_2_2
         allWarningsAsErrors = true
     }
 }
@@ -40,9 +45,8 @@ dependencies {
 
 /** Writes a report again, in any language, from the record of an earlier run. The app is not run. */
 tasks.register<JavaExec>("renderReport") {
-    val languageHelp = "Choose the language of the report: -Planguage=ar, -Planguage=en or -Planguage=both"
     group = "client report"
-    description = "Writes a client report from an existing results.json: -Precord=<results.json> -Planguage=ar|en|both"
+    description = "Writes a client report from an existing results.json: -Precord=<results.json> [-Planguage=ar|en]"
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "com.ahmedsec8.sessionisolation.clientreport.RenderKt"
     val record = providers.gradleProperty("record")
@@ -51,16 +55,15 @@ tasks.register<JavaExec>("renderReport") {
     argumentProviders.add {
         listOf(
             "--record=${base.resolve(record.orNull ?: throw GradleException("Say which run: -Precord=<path to results.json>"))}",
-            "--language=${language.orNull ?: throw GradleException(languageHelp)}",
+            "--language=${language.getOrElse("")}",
         )
     }
 }
 
 /** For a build without access to the code: a report from screen readings alone. */
 tasks.register<JavaExec>("screenReport") {
-    val languageHelp = "Choose the language of the report: -Planguage=ar, -Planguage=en or -Planguage=both"
     group = "client report"
-    description = "Writes a client report from screen readings only: -Preadings=<folder> -PprojectName=<name> -Planguage=ar|en|both"
+    description = "Writes a client report from screen readings only: -Preadings=<folder> [-PprojectName=<name>] [-Planguage=ar|en]"
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "com.ahmedsec8.sessionisolation.clientreport.ScreenOnlyKt"
     val readings = providers.gradleProperty("readings")
@@ -72,8 +75,8 @@ tasks.register<JavaExec>("screenReport") {
     argumentProviders.add {
         listOf(
             "--readings=${base.resolve(readings.orNull ?: throw GradleException("Say where the readings are: -Preadings=<folder>"))}",
-            "--project=${projectName.orNull?.ifBlank { null } ?: throw GradleException("Name the project: -PprojectName=<name>")}",
-            "--language=${language.orNull ?: throw GradleException(languageHelp)}",
+            "--project=${projectName.getOrElse("")}",
+            "--language=${language.getOrElse("")}",
             "--retest-of=${retestOf.map { base.resolve(it).path }.getOrElse("")}",
             "--output=$output",
         )

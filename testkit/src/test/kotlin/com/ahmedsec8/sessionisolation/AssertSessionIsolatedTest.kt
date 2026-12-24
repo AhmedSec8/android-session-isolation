@@ -1,0 +1,70 @@
+package com.ahmedsec8.sessionisolation
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+class AssertSessionIsolatedTest {
+    private data class Inbox(val session: Int = 0, val user: String? = null, val message: String? = null, val loading: Boolean = false, val error: String? = null)
+
+    private class InboxSubject(private val environment: TestEnvironment<Inbox>, private val guarded: Boolean, tellsLoading: Boolean = true) :
+        SessionSubject<Inbox> {
+        private val inbox: MutableStateFlow<Inbox> =
+            environment.stateFlow(Inbox(), Inbox::loading.takeIf { tellsLoading }, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+        private var token = ""
+
+        override fun signIn(login: SyntheticLogin) {
+            token = login.token
+            inbox.update { Inbox(it.session + 1, login.user) }
+        }
+
+        override fun signOut() = inbox.update { Inbox(it.session + 1) }
+
+        override fun requestData() {
+            val session = inbox.value.session
+            fun change(block: (Inbox) -> Inbox) = inbox.update { if (!guarded || it.session == session) block(it) else it }
+            change { it.copy(loading = true, error = null) }
+            environment.scope.launch {
+                try {
+                    val message = environment.backend.respond(token)
+                    change { it.copy(message = message, loading = false) }
+                } catch (failure: IOException) {
+                    change { it.copy(loading = false, error = failure.message) }
+                }
+            }
+        }
+
+        override fun exposedState() = inbox.value
+    }
+
+    @Test
+    fun `an isolated app passes, with or without a second thread`() {
+        assertSessionIsolated { InboxSubject(it, guarded = true) }
+        assertSessionIsolated(severalThreads = true) { InboxSubject(it, guarded = true) }
+    }
+
+    @Test
+    fun `a leak fails the test and says where and what`() {
+        val failure = assertThrows(AssertionError::class.java) { assertSessionIsolated { InboxSubject(it, guarded = false) } }
+        val lines = failure.message!!.lines()
+        assertEquals("Session isolation: 3 of 11 scenarios passed, 8 failed.", lines.first())
+        assertTrue("FAIL AFTER_NEXT_LOAD: After the next user’s data has loaded" in lines)
+        assertTrue("  Data or the name of a user who had signed out was in the state while someone else was signed in." in lines)
+        assertTrue(lines.any { it.startsWith("  The state was: user-b [syn:s1:") })
+        assertFalse("nothing about scenarios that did not run", "DURING_RESPONSE_WRITE" in failure.message!!)
+    }
+
+    @Test
+    fun `missing evidence is not reported as a leak`() {
+        val failure = assertThrows(AssertionError::class.java) { assertSessionIsolated { InboxSubject(it, guarded = true, tellsLoading = false) } }
+        assertEquals("Session isolation: 10 of 11 scenarios passed, the others could not be decided.", failure.message!!.lines().first())
+        assertTrue("INCONCLUSIVE SINGLE_SESSION" in failure.message!!)
+        assertFalse("FAIL" in failure.message!!)
+    }
+}

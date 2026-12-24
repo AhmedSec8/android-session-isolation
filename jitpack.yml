@@ -1,0 +1,5 @@
+# Lets other projects add the kit with one line, see README.md
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :testkit:publishToMavenLocal :client-report:publishToMavenLocal

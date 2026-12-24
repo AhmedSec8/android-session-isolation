@@ -2,19 +2,17 @@ package com.ahmedsec8.sessiondemo.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.ahmedsec8.sessionisolation.Judge
-import com.ahmedsec8.sessionisolation.Scenario
-import com.ahmedsec8.sessionisolation.SessionIsolationCheck
 import com.ahmedsec8.sessionisolation.SessionSubject
 import com.ahmedsec8.sessionisolation.SyntheticLogin
 import com.ahmedsec8.sessionisolation.TestEnvironment
-import com.ahmedsec8.sessionisolation.Verdict
+import com.ahmedsec8.sessionisolation.assertSessionIsolated
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 
@@ -73,20 +71,14 @@ class ViewModelIsolationTest {
         override fun exposedState() = model.state.value
     }
 
-    /** One verdict for each order of events that the scenario has. */
-    private fun verdicts(scenario: Scenario, guarded: Boolean): Set<Verdict> = (1..scenario.attempts).map { attempt ->
-        Judge.judge(SessionIsolationCheck { InboxSubject(it, guarded) }.run(scenario, attempt = attempt)).verdict
-    }.toSet()
-
     // This ViewModel lives on the main thread, so the scenarios that need a second thread cannot happen to it.
-    private val scenarios = Scenario.entries.filter { !it.needsTwoThreads }
-
-    // In the first two no old response arrives. In the third one this ViewModel is done before the user can sign out.
-    private val harmless = setOf(Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION, Scenario.DURING_PROCESSING)
+    @Test
+    fun guardedViewModelIsIsolated() = assertSessionIsolated { InboxSubject(it, guarded = true) }
 
     @Test
-    fun unguardedViewModelLeaks() = (scenarios - harmless).forEach { assertEquals("$it", setOf(Verdict.FAIL), verdicts(it, guarded = false)) }
-
-    @Test
-    fun guardedViewModelIsIsolated() = scenarios.forEach { assertEquals("$it", setOf(Verdict.PASS), verdicts(it, guarded = true)) }
+    fun unguardedViewModelLeaks() {
+        val failure = assertThrows(AssertionError::class.java) { assertSessionIsolated { InboxSubject(it, guarded = false) } }
+        // In two scenarios no old response arrives, and in a third this ViewModel is done before the user can sign out.
+        assertEquals("Session isolation: 3 of 11 scenarios passed, 8 failed.", failure.message!!.lines().first())
+    }
 }

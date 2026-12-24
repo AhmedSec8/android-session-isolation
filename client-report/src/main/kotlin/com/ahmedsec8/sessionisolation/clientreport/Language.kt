@@ -3,23 +3,27 @@ package com.ahmedsec8.sessionisolation.clientreport
 import java.util.Properties
 
 /** A report language the client can ask for. Nothing here looks at the system, the browser or the tested app. */
-enum class Language(val code: String, val direction: String) {
-    ARABIC("ar", "rtl"),
-    ENGLISH("en", "ltr"),
+enum class Language(val code: String, val direction: String, val ownName: String) {
+    ARABIC("ar", "rtl", "العربية"),
+    ENGLISH("en", "ltr", "English"),
     ;
 
-    val fileName: String get() = "report.$code.html"
-
     companion object {
-        private const val HELP = "Choose the language of the report: ar, en or both"
+        private val NAMES = mapOf(
+            "ar" to ARABIC, "arabic" to ARABIC, "عربي" to ARABIC, "العربية" to ARABIC,
+            "en" to ENGLISH, "english" to ENGLISH, "انجليزي" to ENGLISH, "إنجليزي" to ENGLISH, "الإنجليزية" to ENGLISH,
+        )
 
-        /** @throws IllegalArgumentException if the client's choice is missing or unknown. There is no default on purpose. */
-        fun choice(text: String?): List<Language> = when (text?.trim()?.lowercase()) {
-            "ar" -> listOf(ARABIC)
-            "en" -> listOf(ENGLISH)
-            "both" -> entries
-            null, "" -> throw IllegalArgumentException(HELP)
-            else -> throw IllegalArgumentException("Unknown language \"$text\". $HELP")
+        /**
+         * The languages of one report, in the order they were named: `ar`, `en`, or `en,ar`. Without a choice the report has
+         * both, and whoever opens it picks one. No language is ever guessed from the computer.
+         */
+        fun choice(text: String?): List<Language> {
+            val named = text.orEmpty().trim().lowercase().split(',', ' ', '+', '،').filter { it.isNotEmpty() }
+            if (named.isEmpty() || named.any { it == "both" || it == "all" }) return entries
+            val known = named.mapNotNull { NAMES[it] }.distinct()
+            if (named.any { it !in NAMES }) println("There is no report in \"$text\", only in Arabic (ar) and English (en).")
+            return known.ifEmpty { entries }
         }
     }
 }

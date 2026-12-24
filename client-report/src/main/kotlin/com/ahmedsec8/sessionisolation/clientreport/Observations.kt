@@ -21,8 +21,11 @@ import kotlin.io.path.readText
 
 private val RECORDING = Json { prettyPrint = true }
 
-/** An observation together with the files that prove it. The content is null if a file should be there and is not. */
-class Observed(val observation: Observation, val files: List<Pair<Attachment, ByteArray?>>)
+/**
+ * An observation together with the files that prove it. The content is null if a file should be there and is not. [hidden]
+ * is the number of private values that were taken out of them.
+ */
+class Observed(val observation: Observation, val files: List<Pair<Attachment, ByteArray?>>, val hidden: Int = 0)
 
 /** The files that exist, by the id of their attachment. */
 fun contentOf(observed: List<Observed>): Map<String, ByteArray> =
@@ -32,12 +35,14 @@ fun contentOf(observed: List<Observed>): Map<String, ByteArray> =
 class Subject(val variant: String, val role: Role, val expected: Verdict)
 
 /** Judges a recording of the app state and keeps the recording as evidence. */
-fun observeState(trace: Trace, adapter: String, subject: Subject): Observed {
+fun observeState(recorded: Trace, adapter: String, subject: Subject): Observed {
+    val (text, hidden) = Privacy.hide(RECORDING.encodeToString(Trace.serializer(), recorded))
+    val trace = if (hidden == 0) recorded else RECORDING.decodeFromString(Trace.serializer(), text)
     val judgement = Judge.judge(trace)
     val names = sessionNames(trace)
     val caseId = trace.scenario.planCase ?: trace.scenario.name
     val attemptId = "$caseId-${trace.attempt}"
-    val content = RECORDING.encodeToString(Trace.serializer(), trace).encodeToByteArray()
+    val content = text.encodeToByteArray()
     val id = "state-$adapter-${subject.variant}-$attemptId"
     val file = Attachment(id, "attachments/$id.json", AttachmentKind.STATE_RECORDING, ReportFolder.sha256(content))
     val differences = judgement.violations.sortedBy { it.kind }.distinctBy { it.kind }.map {
@@ -51,13 +56,15 @@ fun observeState(trace: Trace, adapter: String, subject: Subject): Observed {
         timeline = stateTimeline(trace, names, judgement.firstViolation?.seq),
         evidence = listOf(id),
     )
-    return Observed(observation, listOf(file to content))
+    return Observed(observation, listOf(file to content), hidden)
 }
 
 /** Judges what a screen displayed. The pictures are looked for next to [readingsFile]. */
-fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject, adapter: String = run.adapter): Observed {
+fun observeScreen(original: ScreenRun, readingsFile: Path, subject: Subject, adapter: String = original.adapter): Observed {
+    val (text, hidden) = Privacy.hide(readingsFile.readText())
+    val run = if (hidden == 0) original else RECORDING.decodeFromString(ScreenRun.serializer(), text)
     val prefix = "screen-$adapter-${subject.variant}-${run.attemptId}"
-    val readings = readingsFile.readBytes()
+    val readings = text.encodeToByteArray()
     val files = buildList<Pair<Attachment, ByteArray?>> {
         add(Attachment(prefix, "attachments/$prefix.json", AttachmentKind.SCREEN_READINGS, ReportFolder.sha256(readings)) to readings)
         run.readings.forEachIndexed { index, reading ->
@@ -72,7 +79,7 @@ fun observeScreen(run: ScreenRun, readingsFile: Path, subject: Subject, adapter:
             )
         }
     }
-    return Observed(judgeScreen(run, adapter, subject, files.map { it.first.id }), files)
+    return Observed(judgeScreen(run, adapter, subject, files.map { it.first.id }), files, hidden)
 }
 
 private fun judgeScreen(run: ScreenRun, adapter: String, subject: Subject, evidence: List<String>): Observation {
