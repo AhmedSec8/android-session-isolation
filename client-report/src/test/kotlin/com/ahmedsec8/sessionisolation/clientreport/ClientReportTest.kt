@@ -16,6 +16,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Locale
@@ -417,6 +420,14 @@ class ClientReportTest {
             """{"session_id": "abc123xyz"}""", """{"shown": {"cookie": "abc123xyz"}}""", """{"t": "password=abc123xyz&x=1"}""", """{"t": "token: abc123xyz"}""",
             """{"t": "{\"token\":\"abc123xyz\"}"}""", """{"t": "Authorization: Basic abc123xyz"}""", """{"t": "Cookie: sid=abc123xyz; theme=dark"}""",
             """{"t": "State(user=Ali, authToken=abc123xyz)"}""", """{"password": "abc123\"xyz"}""", """{"t": "password='abc 123xyz'"}""",
+            // One private value inside of another, a quote inside of a value, and every way to write a header.
+            """{"t": "Cookie: auth=eyJabcdefgh.abcdefgh.abcdefgh; sid=abc123xyz"}""", """{"t": "password=\"ali@company.co.uk 123xyz\""}""",
+            """{"t": "{\"password\":\"it's-123xyz\"}"}""", """{"t": "{\"password\":\"'123xyz\"}"}""", """{"t": "password=it's123xyz"}""",
+            """{"t": "{\"password\":\"a\\\"b123xyz\"}"}""", """{"t": "{\"d\":\"{\\\"password\\\":\\\"it's 123xyz\\\"}\"}"}""",
+            """{"t": "{\"authorization\":\"Token abc123xyz\"}"}""", """{"t": "{\"Authorization\":\"abc123xyz\"}"}""",
+            """{"t": "Authorization: Digest user=\"123\", response=\"xyz\""}""", """{"t": "Set-Cookie: theme=\"dark\"; sid=123xyz"}""",
+            """{"t": "Request(cookie=theme=dark; sid=123xyz, id=5)"}""", """{"t": "hidden-files of 123@company.co.uk"}""",
+            """{"password": "hidden-123xyz"}""", """{"t": "Cookie: hidden-1; sid=123xyz"}""", """{"shown": {"Chat with 123@company.co.uk": "x"}}""",
         )
         for (form in forms) {
             val (cleaned, count) = Privacy.hide(form)
@@ -433,6 +444,26 @@ class ClientReportTest {
         val (cleaned, count) = Privacy.hide("""{"markers": ["abcdefgh12345678"], "shown": {"h": "Bearer abcdefgh12345678", "pin": "test", "other": "a test"}}""")
         assertEquals(2, count)
         assertEquals(Json.parseToJsonElement("""{"markers": ["hidden-1"], "shown": {"h": "Bearer hidden-1", "pin": "hidden-2", "other": "a test"}}"""), Json.parseToJsonElement(cleaned))
+        // The whole value stands under its name in one place, and in another one only a part of it can be recognised.
+        val (parts, _) = Privacy.hide("""{"cookie": "auth=ali@company.co.uk; sid=abc123", "t": "sent auth=ali@company.co.uk; sid=abc123 again"}""")
+        assertEquals(Json.parseToJsonElement("""{"cookie": "hidden-1", "t": "sent hidden-1 again"}"""), Json.parseToJsonElement(parts))
+    }
+
+    @Test
+    fun `what stands around a private value stays readable`() {
+        for ((text, expected) in listOf(
+            "Request(cookie=a=1; b=2, id=5, user=User B)" to "Request(cookie=hidden-1, id=5, user=User B)",
+            "User(token=abc, name=User B)" to "User(token=hidden-1, name=User B)",
+            "User(name=User B, token=abc)" to "User(name=User B, token=hidden-1)",
+            """{"h":"Cookie: a=1","user":"User B"}""" to """{"h":"Cookie: hidden-1","user":"User B"}""",
+            "{\"h\":\"{\\\"token\\\":\\\"a'b\\\",\\\"user\\\":\\\"User B\\\"}\"}" to "{\"h\":\"{\\\"token\\\":\\\"hidden-1\\\",\\\"user\\\":\\\"User B\\\"}\"}",
+            "Cookie: a=\"1\"; b=2\nHost: shop" to "Cookie: hidden-1\nHost: shop",
+        )) {
+            val (cleaned, _) = Privacy.hide(JsonPrimitive(text).let { """{"t": $it}""" })
+            assertEquals(expected, Json.parseToJsonElement(cleaned).jsonObject.getValue("t").jsonPrimitive.content)
+            assertEquals("nothing is left to hide", 0, Privacy.hide(cleaned).second)
+        }
+        assertThrows(IllegalArgumentException::class.java) { Privacy.hide("""{"Chat with hidden-1": "x", "Chat with ali@company.co.uk": "y"}""") }
     }
 
     @Test
@@ -444,7 +475,7 @@ class ClientReportTest {
 
     @Test(timeout = 20_000)
     fun `a long text without spaces does not take minutes`() {
-        for (piece in listOf("a1", "a.", "x@y.", "token", "token:", "eyJabcdefgh.", "bearer ")) Privacy.hide(piece.repeat(200_000 / piece.length))
+        for (piece in listOf("a1", "a.", "x@y.", "token", "token:", "token='", "token=\\\"", "eyJabcdefgh.", "bearer ", "Cookie:", "\"Cookie:", "\\")) Privacy.hide(piece.repeat(200_000 / piece.length))
     }
 
     @Test

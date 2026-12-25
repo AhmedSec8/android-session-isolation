@@ -125,7 +125,7 @@ A file of readings describes one case. Its name starts with `screen-` and ends w
 }
 ```
 
-- `./gradlew screenReport -Preadings=<folder>` turns a folder of such files into a client report. Private values in them are replaced with `hidden-1`, `hidden-2` and so on, the same value everywhere by the same word: e-mail addresses, bearer and basic credentials, JSON web tokens, cookies, and whatever stands under or after a name such as `token`, `password`, `secret`, `api_key` or `session_id`. Names, addresses and numbers stay. If a replacement would change a result, no report is written.
+- `./gradlew screenReport -Preadings=<folder>` turns a folder of such files into a client report. Private values in them are replaced with `hidden-1`, `hidden-2` and so on, the same value everywhere by the same word: e-mail addresses, bearer and basic credentials, JSON web tokens, cookies, and whatever stands under or after a name such as `token`, `password`, `secret`, `api_key` or `session_id`. This covers what was read and the names of the elements it was read from. Names of people, street addresses and numbers stay. If a replacement would change a result, no report is written.
 - `markers` are texts that only this session may show. `shown` holds what was visible, under names of your choice, and at least one text at every moment.
 - A reading can name a picture in the same folder: `"screenshot": "after-sign-out.png"`. Only a real PNG file is taken, and no link to one.
 - A01 needs the moments `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_SHOWN`, `AFTER_OLD_RESPONSE`. A04 needs `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_WAITING`, `AFTER_OLD_RESPONSE`, `NEXT_USER_SHOWN`. Both need a second session, `B1`, with another user.
