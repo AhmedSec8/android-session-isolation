@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Demo app and sample reports
+    name: Source code, demo app and sample reports
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -36,6 +36,8 @@ jobs:
       - name: Collect
         run: |
           mkdir release
+          name="android-session-isolation-$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+          git archive --format=zip --prefix="$name/" --output="release/$name.zip" HEAD
           cp demo-app/build/outputs/apk/release/demo-app-release.apk release/session-demo.apk
           cp build/client-reports/*-vulnerable/report.html release/sample-report-before-fix.html
           cp build/client-reports/*-fixed/report.html release/sample-report-after-fix.html
@@ -67,5 +69,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd release && sha256sum --check SHA256SUMS.txt)
-          version="v$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
-          gh release create "$version" release/* --target "$GITHUB_SHA" --title "$version" --notes-file .github/release-notes.md
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+          sed "s/VERSION/$version/" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" release/* --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
