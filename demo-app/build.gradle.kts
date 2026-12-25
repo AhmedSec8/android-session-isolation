@@ -13,13 +13,20 @@ android {
         applicationId = "com.ahmedsec8.sessiondemo"
         minSdk = 24
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
         compose = true
+    }
+
+    buildTypes {
+        release {
+            // So that anybody can build it without a key of ours. The release notes say what that means.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     compileOptions {

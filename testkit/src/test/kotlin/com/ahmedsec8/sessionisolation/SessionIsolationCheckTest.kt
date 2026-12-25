@@ -73,6 +73,23 @@ class SessionIsolationCheckTest {
     }
 
     @Test
+    fun `an app that breaks on the second thread is inconclusive`() {
+        val main = Thread.currentThread()
+        for (scenario in listOf(Scenario.BEFORE_SIGN_OUT_WRITE, Scenario.AFTER_SIGN_OUT_WRITE)) {
+            val judgement = judge(scenario) {
+                object : TextApp(it) {
+                    override fun signOut() {
+                        super.signOut()
+                        if (Thread.currentThread() !== main) throw NoClassDefFoundError("something the app needs")
+                    }
+                }
+            }
+            assertTrue("$scenario: ${judgement.gaps}", EvidenceGap.APP_FAILED in judgement.gaps)
+            assertTrue("$scenario", judgement.verdict != Verdict.PASS)
+        }
+    }
+
+    @Test
     fun `an app that never asks for data is inconclusive`() {
         val judgement = judge {
             object : TextApp(it) {

@@ -1,7 +1,9 @@
 package com.ahmedsec8.sessionisolation.evidence
 
+import com.ahmedsec8.sessiondemo.Message
 import com.ahmedsec8.sessiondemo.MessageListEvent
 import com.ahmedsec8.sessiondemo.MessageListState
+import com.ahmedsec8.sessiondemo.MessageListStore
 import com.ahmedsec8.sessiondemo.reduceByMerging
 import com.ahmedsec8.sessiondemo.reduceBySession
 import com.ahmedsec8.sessionisolation.EvidenceGap
@@ -11,6 +13,12 @@ import com.ahmedsec8.sessionisolation.Scenario
 import com.ahmedsec8.sessionisolation.SessionIsolationCheck
 import com.ahmedsec8.sessionisolation.SubjectFactory
 import com.ahmedsec8.sessionisolation.Verdict
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +34,22 @@ class MessageListTest {
     @Test
     fun `the list that ignores foreign events passes every scenario`() {
         for (run in ScenarioAttempt.all) assertEquals("$run", Verdict.PASS, judge(run, ::reduceBySession).verdict)
+    }
+
+    /** A screen that loads as soon as it sees a new user asks while the store is still signing that user in. */
+    @Test
+    fun `nobody's messages are asked for with the token of the user before`() = runBlocking {
+        val asked = mutableListOf<Pair<String?, String>>()
+        lateinit var store: MessageListStore
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        store = MessageListStore({ token -> emptyList<Message>().also { asked += store.state.value.user to token } }, scope)
+        val screen = scope.launch { store.state.map { it.user }.distinctUntilChanged().collect { store.refresh() } }
+        store.signIn("A", "token of A")
+        store.refresh()
+        store.signIn("B", "token of B") // without a sign-out in between
+        store.refresh()
+        screen.cancel()
+        assertEquals(listOf("A" to "token of A", "B" to "token of B"), asked)
     }
 
     @Test

@@ -1,11 +1,15 @@
 package com.ahmedsec8.sessionisolation.clientreport
 
 import com.ahmedsec8.sessionisolation.Verdict
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -25,9 +29,9 @@ class ReportFolder(val path: Path) {
         path.createDirectories()
         for (file in record.attachments) {
             val content = attachments[file.id] ?: continue
-            path.resolve(file.path).apply { parent.createDirectories() }.writeBytes(content)
+            replace(path.resolve(file.path).apply { parent.createDirectories() }) { it.writeBytes(content) }
         }
-        recordFile.writeText(record.withoutProofFrom(record.attachments.map { it.id }.toSet() - attachments.keys).toJson())
+        replace(recordFile) { it.writeText(record.withoutProofFrom(record.attachments.map { it.id }.toSet() - attachments.keys).toJson()) }
     }
 
     /**
@@ -41,6 +45,9 @@ class ReportFolder(val path: Path) {
         }
         record.requireCompleteCases()
         val files = record.attachments.associateBy { it.id }
+        for (observation in record.observations.filter { it.verdict == Verdict.NOT_RUN }) {
+            require(observation.evidence.isEmpty()) { "The record says that ${observation.key} was not run, and has a recording of it" }
+        }
         for (observation in record.observations.filter { it.verdict != Verdict.NOT_RUN }) {
             val recording = observation.evidence.map(files::getValue).filter { it.kind != AttachmentKind.SCREENSHOT }
             require(recording.size == 1) { "${observation.key} has a verdict and no recording to support it" }
@@ -72,16 +79,34 @@ class ReportFolder(val path: Path) {
             }
         }
         val name = if (languages.size == 1) "report.${languages.single().code}.html" else "report.html"
-        return path.resolve(name).also { it.writeText(ReportPage.document(pages)) }
+        return path.resolve(name).also { page -> replace(page) { it.writeText(ReportPage.document(pages)) } }
     }
 
+    /** A run can come from somebody else. A link in it could lead to any file here, so it counts as no file at all. */
     private fun isIntact(file: Attachment): Boolean =
-        path.resolve(file.path).let { it.exists() && sha256(it.readBytes()) == file.sha256 }
+        path.resolve(file.path).let { it.isRegularFile(LinkOption.NOFOLLOW_LINKS) && sha256(it.readBytes()) == file.sha256 }
 
     private fun embedded(file: Attachment): String? =
-        path.resolve(file.path).takeIf { it.exists() }?.let { "data:image/png;base64," + Base64.getEncoder().encodeToString(it.readBytes()) }
+        path.resolve(file.path).takeIf(::isPicture)?.let { "data:image/png;base64," + Base64.getEncoder().encodeToString(it.readBytes()) }
 
     companion object {
+        private val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+        /** Whether this is a PNG file, and no link to something else. */
+        internal fun isPicture(file: Path): Boolean = file.isRegularFile(LinkOption.NOFOLLOW_LINKS) &&
+            Files.newInputStream(file).use { it.readNBytes(PNG.size) }.contentEquals(PNG)
+
+        /** Written beside [target] and then moved there: a link that waits under this name is replaced and not followed. */
+        private fun replace(target: Path, write: (Path) -> Unit) {
+            val draft = Files.createTempFile(target.parent, "draft-", null)
+            try {
+                write(draft)
+                Files.move(draft, target, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                draft.deleteIfExists()
+            }
+        }
+
         fun sha256(content: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) }
     }
@@ -101,31 +126,4 @@ private fun Observation.withoutProof(): Observation = when {
     verdict == Verdict.PASS ->
         copy(verdict = Verdict.INCONCLUSIVE, reasonCode = REASON_FILE_MISSING, missing = listOf(REASON_FILE_MISSING))
     else -> copy(missing = missing + REASON_FILE_MISSING)
-}
-
-/**
- * Takes out what should not travel with a report: real e-mail addresses, tokens and passwords. The same value gets the same
- * replacement everywhere, such as `hidden-1`, so the results stay the same. Pictures are cropped where they are taken.
- */
-internal object Privacy {
-    private const val HIDDEN = "hidden-"
-    private val PRIVATE = listOf(
-        // The names that are reserved for examples cannot belong to anybody.
-        Regex("(?i)()[a-z0-9._%+-]+@(?!example\\.(?:com|org|net)\\b)(?:[a-z0-9-]+\\.)+[a-z]{2,}"),
-        Regex("()eyJ[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,})+"),
-        Regex("(?i)(bearer\\s+)(?!$HIDDEN)[a-z0-9._~+/-]{8,}=*"),
-        Regex("(?i)(\\\\?\"(?:password|passwd|secret|authorization|cookie)\\\\?\"\\s*:\\s*\\\\?\")(?!$HIDDEN|\")[^\"\\\\]+"),
-    )
-
-    /** @return the text without private values, and how many different ones there were. */
-    fun hide(text: String): Pair<String, Int> {
-        val names = mutableMapOf<String, String>()
-        val cleaned = PRIVATE.fold(text) { current, pattern ->
-            pattern.replace(current) { found ->
-                val kept = found.groupValues[1]
-                kept + names.getOrPut(found.value.removePrefix(kept)) { "$HIDDEN${names.size + 1}" }
-            }
-        }
-        return cleaned to names.size
-    }
 }

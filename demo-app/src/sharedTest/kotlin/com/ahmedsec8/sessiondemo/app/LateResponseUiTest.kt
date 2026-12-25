@@ -124,11 +124,11 @@ open class LateResponseUiTest {
         compose.onNodeWithText(text(label)).performScrollTo().performClick()
     }
 
-    /** Reads every element that is on the screen now; one that is not there is not in the result. */
+    /** Reads every element that is on the screen now. One that is not there is not in the result, and none may be there twice. */
     private fun read(checkpoint: String, active: ScreenEvidence.Session?) {
         compose.waitForIdle()
         val shown = listOf(Tags.SIGNED_IN_USER, Tags.PROFILE_OWNER, Tags.PROFILE_NOTE, Tags.STATUS).mapNotNull { tag ->
-            compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().singleOrNull()
+            compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().also { check(it.size <= 1) { "$tag is there ${it.size} times" } }.firstOrNull()
                 ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString()?.let { tag to it }
         }.toMap()
         evidence.read(checkpoint, active, shown, compose.activity)

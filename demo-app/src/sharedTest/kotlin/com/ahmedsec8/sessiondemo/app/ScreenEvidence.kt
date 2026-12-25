@@ -3,6 +3,9 @@ package com.ahmedsec8.sessiondemo.app
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.view.WindowInsets
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
@@ -11,6 +14,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * Writes down what the screen showed at each checkpoint, with a picture of the same moment.
@@ -76,18 +81,26 @@ class ScreenEvidence(private val caseId: String, private val variant: Variant) {
         .put("emulator", Build.HARDWARE in setOf("ranchu", "goldfish"))
         .put("locale", Locale.getDefault().toLanguageTag())
 
-    /** Takes the real frame and cuts off the system bars, which can show notifications of whoever owns the device. */
+    /**
+     * Copies what was really drawn in the window of the app, and nothing from other windows: a message that appears at the
+     * top of the display belongs to whoever owns the device. The system bars are cut off for the same reason.
+     */
     private fun savePicture(file: File, activity: Activity): Boolean {
-        val frame = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return false
-        val (top, bottom) = systemBars(activity)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val window = activity.window
+        val (top, bottom) = systemBars(activity) ?: return false
+        val frame = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
+        val copied = SynchronousQueue<Int>()
+        PixelCopy.request(window, frame, { copied.offer(it, 5, TimeUnit.SECONDS) }, Handler(Looper.getMainLooper()))
+        if (copied.poll(5, TimeUnit.SECONDS) != PixelCopy.SUCCESS) return false
         val content = Bitmap.createBitmap(frame, 0, top, frame.width, frame.height - top - bottom)
         file.outputStream().use { content.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return true
     }
 
     @Suppress("DEPRECATION") // The replacement needs API 30.
-    private fun systemBars(activity: Activity): Pair<Int, Int> {
-        val insets = activity.window.decorView.rootWindowInsets ?: return 0 to 0
+    private fun systemBars(activity: Activity): Pair<Int, Int>? {
+        val insets = activity.window.decorView.rootWindowInsets ?: return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return insets.systemWindowInsetTop to insets.systemWindowInsetBottom
         return insets.getInsets(WindowInsets.Type.systemBars()).let { it.top to it.bottom }
     }

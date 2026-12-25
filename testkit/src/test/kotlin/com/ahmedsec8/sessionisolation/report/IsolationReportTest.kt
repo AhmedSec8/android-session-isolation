@@ -33,6 +33,12 @@ class IsolationReportTest {
     }
 
     @Test
+    fun `neither can a report that somebody else has written`() {
+        val received = report(Verdict.INCONCLUSIVE).let { it.copy(checks = it.checks.map { one -> one.copy(traceSha256 = hostile) }) }
+        assertFalse("<script" in Json.decodeFromString(IsolationReport.serializer(), received.toJson()).toHtml())
+    }
+
+    @Test
     fun `json reads back to the same report`() {
         val report = report(Verdict.INCONCLUSIVE)
         assertEquals(report, Json.decodeFromString(IsolationReport.serializer(), report.toJson()))

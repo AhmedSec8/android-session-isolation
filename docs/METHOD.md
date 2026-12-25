@@ -102,7 +102,7 @@ Every request must have been answered and its outermost coroutine must have ende
 
 ## The screen
 
-[`ScreenJudge`](../testkit/src/main/kotlin/com/ahmedsec8/sessionisolation/ScreenJudge.kt) judges what was visible at named moments: before and after sign-out, when the next user waits or sees their data, and after the old response. It knows who signed in from the commands that were given, not from the screen. It says nothing about where a value came from, and a value that appeared and vanished between two readings is not in it. Missing moments, the wrong person signed in at one of them, or a next user whose own data was never seen make it `INCONCLUSIVE`, no readings at all `NOT_RUN`.
+[`ScreenJudge`](../testkit/src/main/kotlin/com/ahmedsec8/sessionisolation/ScreenJudge.kt) judges what was visible at named moments: before and after sign-out, when the next user waits or sees their data, and after the old response. It knows who signed in from the commands that were given, not from the screen. It says nothing about where a value came from, and a value that appeared and vanished between two readings is not in it. Missing moments, a moment without a single text, the wrong person signed in at one of them, or a next user whose own data was never seen make it `INCONCLUSIVE`, no readings at all `NOT_RUN`.
 
 A file of readings describes one case. Its name starts with `screen-` and ends with `.json`. This one is complete:
 
@@ -125,12 +125,12 @@ A file of readings describes one case. Its name starts with `screen-` and ends w
 }
 ```
 
-- `./gradlew screenReport -Preadings=<folder>` turns a folder of such files into a client report. Real e-mail addresses, tokens and passwords in them are replaced with `hidden-1`, `hidden-2` and so on.
-- `markers` are texts that only this session may show. `shown` holds what was visible, under names of your choice.
-- A reading can name a picture in the same folder: `"screenshot": "after-sign-out.png"`.
+- `./gradlew screenReport -Preadings=<folder>` turns a folder of such files into a client report. Private values in them are replaced with `hidden-1`, `hidden-2` and so on, the same value everywhere by the same word: e-mail addresses, bearer and basic credentials, JSON web tokens, cookies, and whatever stands under or after a name such as `token`, `password`, `secret`, `api_key` or `session_id`. Names, addresses and numbers stay. If a replacement would change a result, no report is written.
+- `markers` are texts that only this session may show. `shown` holds what was visible, under names of your choice, and at least one text at every moment.
+- A reading can name a picture in the same folder: `"screenshot": "after-sign-out.png"`. Only a real PNG file is taken, and no link to one.
 - A01 needs the moments `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_SHOWN`, `AFTER_OLD_RESPONSE`. A04 needs `BEFORE_SIGN_OUT`, `AFTER_SIGN_OUT`, `NEXT_USER_WAITING`, `AFTER_OLD_RESPONSE`, `NEXT_USER_SHOWN`. Both need a second session, `B1`, with another user.
 
-The UI test covers A01, A03 and A04 on both builds. Each reading is stored with a picture of the same moment. The system bars are cut off before the picture is saved, because on a real phone they can show notifications of its owner.
+The UI test covers A01, A03 and A04 on both builds. Each reading is stored with a picture of the same moment, copied from the window of the app alone and without the system bars. A message that appears on a real phone belongs to its owner and is not in it. Below Android 8 there are no pictures.
 
 ## How the tool itself is checked
 
@@ -139,6 +139,8 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 - [`OrdinaryAppsTest`](../testkit/src/test/kotlin/com/ahmedsec8/sessionisolation/OrdinaryAppsTest.kt) holds common correct ways to write a screen, which must never `FAIL`, next to small defects in them, which must not `PASS`. Most of them come from reviews that found the tool wrong.
 - One-thread runs are repeated and must give an identical trace. Two-thread runs are repeated 100 times and must give the same verdict; their event order may vary when threads compete for a lock.
 - Every trace is searched for implementation names, to keep the judge blind.
+- A saved run is judged again from its recordings before a report is written, and before a later run is compared with it. The files are not signed: whoever changes a verdict and its recording together is not noticed.
+- Version 0.5.0 was audited with Cloudflare's [security-audit skill](https://github.com/cloudflare/security-audit-skill), with one independent reviewer for each part, a second one for every finding and a pass across all files. It made 21 findings, none of them high. Two were dismissed, because the technical report is meant to show everything and is made from synthetic data. The others are fixed, those in the code with a test each. The ones that mattered most: a token under most names stayed readable in a client report, a moment at which nothing was read counted as an empty screen, the fixed message list could load with the token of the session before, and pictures could contain a notification that belongs to the owner of the phone.
 
 ## Good to know
 

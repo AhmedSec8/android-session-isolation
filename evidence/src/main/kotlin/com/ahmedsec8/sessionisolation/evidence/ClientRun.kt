@@ -24,7 +24,7 @@ import com.ahmedsec8.sessionisolation.clientreport.compareWith
 import com.ahmedsec8.sessionisolation.clientreport.notRun
 import com.ahmedsec8.sessionisolation.clientreport.observeScreen
 import com.ahmedsec8.sessionisolation.clientreport.observeState
-import com.ahmedsec8.sessionisolation.clientreport.readRecord
+import com.ahmedsec8.sessionisolation.clientreport.readEarlierRun
 import com.ahmedsec8.sessionisolation.clientreport.readScreenRuns
 import com.ahmedsec8.sessionisolation.clientreport.reportErrors
 import com.ahmedsec8.sessionisolation.clientreport.requireOneBuildOnOneDevice
@@ -92,12 +92,12 @@ fun main(args: Array<String>) = reportErrors {
         startedAt = start.startedAt,
         timeZone = start.timeZone,
         environment = TEST_COMPUTER,
-        devices = screenRuns.map { it.first.device }.distinct(),
+        devices = observed.mapNotNull { it.screen?.device }.distinct(),
         mainAdapter = CARD,
         observations = observations,
         attachments = observed.flatMap { it.files }.map { it.first },
         toolChecks = ToolChecks(predictions.size, predictions.count { it.asExpected }),
-        retestOf = option("--retest-of")?.let { compareWith(readRecord(Path(it)), PROJECT, observations) },
+        retestOf = option("--retest-of")?.let { compareWith(readEarlierRun(Path(it)), PROJECT, observations) },
         repeatCommand = "./gradlew clientReport" + if (product == DemoBuild.FIXED) "" else " -Psubject=${product.variant}",
     )
     writeRun(record, observed, Path(option("--output") ?: "build/client-reports"), languages)

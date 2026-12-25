@@ -52,8 +52,8 @@ fun <S : Any> writeClientReport(
         unread.map { notRun(it, Layer.SCREEN, OWN_APP, OWN_APP, if (screen.isEmpty()) REASON_NO_DEVICE else REASON_NOT_READ) }
     val record = RunRecord(
         start.runId, project, Build(version, OWN_APP), start.startedAt, start.timeZone, TEST_COMPUTER,
-        screens.map { it.first.device }.distinct(), OWN_APP, observed.map { it.observation }, observed.flatMap { it.files }.map { it.first },
-        retestOf = retestOf?.let { compareWith(readRecord(it), project, observed.map { result -> result.observation }) },
+        screen.mapNotNull { it.screen?.device }.distinct(), OWN_APP, observed.map { it.observation }, observed.flatMap { it.files }.map { it.first },
+        retestOf = retestOf?.let { compareWith(readEarlierRun(it), project, observed.map { result -> result.observation }) },
     )
     return writeRun(record, observed, output, languages)
 }

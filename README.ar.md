@@ -41,7 +41,9 @@ cd android-session-isolation
 </div>
 
 ```kotlin
-maven("https://jitpack.io")
+maven("https://jitpack.io") {
+    content { includeGroup("com.github.AhmedSec8.android-session-isolation") }
+}
 ```
 
 <div dir="rtl">
@@ -105,7 +107,7 @@ fun reportForTheClient() {
 
 <div dir="rtl">
 
-يكتب هذا ملفًا واحدًا هو <code dir="ltr">build/client-reports/&lt;run&gt;/report.html</code>. يبدأ التقرير بالجواب، ويمكن إرساله كما هو أو طباعته. فيه العربية والإنجليزية، ويختار القارئ اللغة من أعلى الصفحة. إذا طلب العميل لغة واحدة فأضف <code dir="ltr">language = "ar"</code> أو <code dir="ltr">language = "en"</code>.
+يكتب هذا ملفًا واحدًا هو <code dir="ltr">build/client-reports/&lt;run&gt;/report.html</code>. يبدأ التقرير بالجواب، ويمكن إرساله وحده أو طباعته. تُحجب فيه عناوين البريد ورموز الدخول (tokens) وكلمات المرور بأشكالها المعتادة. ومع ذلك راجعه قبل إرساله، فالأداة لا تعرف كل نص خاص. فيه العربية والإنجليزية، ويختار القارئ اللغة من أعلى الصفحة. إذا طلب العميل لغة واحدة فأضف <code dir="ltr">language = "ar"</code> أو <code dir="ltr">language = "en"</code>.
 
 | بالعربية | بالإنجليزية |
 |---|---|
@@ -142,6 +144,6 @@ state.update { current ->
 
 تفحص الأداة <code dir="ltr">StateFlow</code> واحدًا في كل مرة، من خلال كود التطبيق. وإذا لم يكن الكود متاحًا، يمكنها الحكم على ما ظهر على الشاشة. لا تدخل في نطاقها الملفات ولا قواعد البيانات ولا الإشعارات ولا جلسات الخادم. التفاصيل في [docs/METHOD.md](docs/METHOD.md) بالإنجليزية.
 
-كل البيانات وهمية ومحلية. الترخيص: [MIT](LICENSE).
+كل البيانات وهمية ومحلية. الترخيص: [MIT](LICENSE). والخطان [Noto Naskh Arabic](https://github.com/notofonts/arabic) و[Arimo](https://github.com/googlefonts/arimo) برخصة [SIL Open Font License](client-report/src/main/resources/client-report/fonts/LICENSE.txt).
 
 </div>

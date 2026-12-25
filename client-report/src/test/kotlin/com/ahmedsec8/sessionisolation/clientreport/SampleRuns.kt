@@ -129,6 +129,9 @@ internal fun stateResults(app: SampleApp, adapter: String = CARD): List<Observed
     }
 }
 
+/** Enough for a file to be taken for a picture. What follows is different for every one. */
+internal val PNG_START = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
 /** What a tester could have written down, with a picture of every moment. In [leaking] cases the old data comes back at the end. */
 internal fun screenResults(folder: Path, leaking: Set<String> = emptySet(), change: (ScreenRun) -> ScreenRun = { it }): List<Observed> {
     val a = ScreenSession("A1", "User A", listOf("note A1"))
@@ -149,7 +152,7 @@ internal fun screenResults(folder: Path, leaking: Set<String> = emptySet(), chan
         val run = change(
             ScreenRun(caseId, "$caseId-1", CARD, "fixed", ScreenApp("app", "1", "debug"), DEVICE, "2026-01-02T03:04:05+03:00", listOf(a, b), readings, true),
         )
-        run.readings.mapNotNull { it.screenshot }.forEach { folder.resolve(it).writeBytes(it.encodeToByteArray()) }
+        run.readings.mapNotNull { it.screenshot }.forEach { folder.resolve(it).writeBytes(PNG_START + it.encodeToByteArray()) }
         val file = folder.resolve("screen-$caseId.json")
         file.writeText(Json.encodeToString(ScreenRun.serializer(), run))
         observeScreen(run, file, Subject(run.variant, Role.PRODUCT, Verdict.PASS))

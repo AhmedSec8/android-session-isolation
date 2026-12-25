@@ -33,7 +33,9 @@ This runs the tests on the demo app and prints where the report is. On Windows, 
 **1. Add the kit.** In `settings.gradle.kts`, add JitPack to the repositories:
 
 ```kotlin
-maven("https://jitpack.io")
+maven("https://jitpack.io") {
+    content { includeGroup("com.github.AhmedSec8.android-session-isolation") }
+}
 ```
 
 and in the module with your ViewModel:
@@ -87,7 +89,7 @@ fun reportForTheClient() {
 }
 ```
 
-This writes `build/client-reports/<run>/report.html` in your module: one file, with the answer first, that can be sent as it is and printed to A4. It has Arabic and English, and the reader switches between them at the top. If the client asked for one language, add `language = "ar"` or `language = "en"`.
+This writes `build/client-reports/<run>/report.html` in your module: one file, with the answer first, that can be sent by itself and printed to A4. E-mail addresses, tokens and passwords in the usual forms are replaced. Look through it all the same before you send it: the tool cannot know every private text. It has Arabic and English, and the reader switches between them at the top. If the client asked for one language, add `language = "ar"` or `language = "en"`.
 
 | English | Arabic |
 |---|---|
@@ -145,4 +147,4 @@ It is about [MASWE-0024: Sensitive Data Accessible After Session Termination](ht
 | `evidence` | The predictions, the wrong fixes, and the programs that run them. |
 | `demo-app` | A one-screen Compose app and its UI test. It has no internet permission. |
 
-All data is made up and local. [MIT licence](LICENSE). The reports contain the [IBM Plex](https://github.com/IBM/plex) fonts under the [SIL Open Font License](client-report/src/main/resources/client-report/fonts/LICENSE.txt).
+All data is made up and local. [MIT licence](LICENSE). The reports contain the fonts [Noto Naskh Arabic](https://github.com/notofonts/arabic) and [Arimo](https://github.com/googlefonts/arimo) under the [SIL Open Font License](client-report/src/main/resources/client-report/fonts/LICENSE.txt).

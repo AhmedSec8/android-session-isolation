@@ -161,7 +161,7 @@ internal class HtmlReport(private val report: IsolationReport) {
             val violating = result.judgement.violations.map { it.seq }.toSet()
             append("<details><summary>${chip(result.judgement.verdict)} <code>${esc(result.subject.name)}</code> ")
             append("${esc(result.trace.scenario.title)}${attempt(result)}, ${esc(result.trace.delivery.title)}</summary>")
-            append("<p class=\"hash\">sha256 ${result.traceSha256}</p><ol>")
+            append("<p class=\"hash\">sha256 ${esc(result.traceSha256)}</p><ol>")
             for (entry in result.trace.entries) {
                 val style = when {
                     entry.seq in violating -> " class=\"bad\""

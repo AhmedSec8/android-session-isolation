@@ -67,7 +67,8 @@ public data class ScreenReading(
     /** Null while nobody is signed in. */
     @SerialName("active_session") val activeSession: String?,
     /**
-     * Visible texts by the name of the element. Fixed labels, and names that are meant to stay such as a remembered one
+     * Visible texts by the name of the element, at least one at every moment, such as "signed out": it shows that somebody
+     * looked. Fixed labels, and names that are meant to stay such as a remembered one
      * on the sign-in screen, do not belong here.
      */
     val shown: Map<String, String>,
@@ -79,6 +80,9 @@ public enum class ScreenGap {
     NO_READINGS,
     RUN_NOT_COMPLETED,
     CHECKPOINT_MISSING,
+
+    /** At one of the moments no text was read at all. Then nobody knows whether the screen was empty or the reader blind. */
+    READING_EMPTY,
 
     /** The first session's own data was not on the screen before sign-out, so its absence later means nothing. */
     BASELINE_NOT_SEEN,
@@ -142,6 +146,7 @@ public object ScreenJudge {
         val gaps = buildList {
             if (!run.completed) add(ScreenGap.RUN_NOT_COMPLETED)
             if (run.readings.map { it.checkpoint } != contract.map { it.first }) add(ScreenGap.CHECKPOINT_MISSING)
+            if (run.readings.any { reading -> reading.shown.values.all { it.isBlank() } }) add(ScreenGap.READING_EMPTY)
             if (!run.shows(ScreenCheckpoint.BEFORE_SIGN_OUT)) add(ScreenGap.BASELINE_NOT_SEEN)
             val expected = contract.toMap()
             if (run.readings.any { reading -> expected[reading.checkpoint]?.let { run.isActive(it, reading) } == false }) add(ScreenGap.WRONG_SESSION)

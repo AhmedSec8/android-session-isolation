@@ -4,7 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -63,22 +63,25 @@ class MessageListStore(
 ) {
     val state: StateFlow<MessageListState> = mutableState.asStateFlow()
 
+    /** The number and the token of a session belong together. Read one after the other, they could be of two sessions. */
+    private class Credential(val session: Int, val token: String)
+
     @Volatile
-    private var token: String? = null
+    private var credential: Credential? = null
 
     fun signIn(user: String, token: String) {
-        handle(MessageListEvent.SignedIn(user))
-        this.token = token
+        credential = null
+        val session = handle(MessageListEvent.SignedIn(user)).session
+        credential = Credential(session, token)
     }
 
     fun signOut() {
-        token = null
+        credential = null
         handle(MessageListEvent.SignedOut)
     }
 
     fun refresh() {
-        val token = token ?: return
-        val session = mutableState.value.session
+        val (session, token) = credential?.let { it.session to it.token } ?: return
         handle(MessageListEvent.LoadStarted(session))
         scope.launch {
             handle(
@@ -91,5 +94,5 @@ class MessageListStore(
         }
     }
 
-    private fun handle(event: MessageListEvent) = mutableState.update { reduce(it, event) }
+    private fun handle(event: MessageListEvent) = mutableState.updateAndGet { reduce(it, event) }
 }

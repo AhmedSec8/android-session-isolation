@@ -51,6 +51,14 @@ class ScreenJudgeTest {
     }
 
     @Test
+    fun `a moment without a single text proves nothing`() {
+        for (nothing in listOf(emptyMap(), mapOf("user" to " ", "note" to ""))) {
+            val blind = clean.map { if (it.checkpoint == AFTER_SIGN_OUT) it.copy(shown = nothing) else it }
+            assertEquals(Verdict.INCONCLUSIVE to listOf(ScreenGap.READING_EMPTY), judge(blind).let { it.verdict to it.gaps })
+        }
+    }
+
+    @Test
     fun `without the first user's data before sign-out nothing is proven`() {
         val blind = listOf(reading(BEFORE_SIGN_OUT, "A1", "User A", "No profile")) + clean.drop(1)
         assertEquals(listOf(ScreenGap.BASELINE_NOT_SEEN), judge(blind).gaps)

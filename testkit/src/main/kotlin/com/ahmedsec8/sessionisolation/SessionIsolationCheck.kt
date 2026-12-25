@@ -531,7 +531,7 @@ private class ScenarioRun<S : Any>(
                 if (!ended) return
                 startSession(NEXT, nextUser)
                 nextStarted = true
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) { // An Error as well: it would end this thread, and nobody would know.
                 recordFailure(failure)
             }
         }

@@ -1,5 +1,6 @@
 package com.ahmedsec8.sessionisolation.clientreport
 
+import org.xml.sax.SAXException
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -34,6 +35,9 @@ fun reportErrors(block: () -> Unit) {
         exitProcess(1)
     } catch (unreadable: IOException) {
         println("ERROR: Cannot read or write ${unreadable.message}")
+        exitProcess(1)
+    } catch (unreadable: SAXException) {
+        println("ERROR: The page could not be read back: ${unreadable.message}. No report was written; the results are kept.")
         exitProcess(1)
     } catch (rejected: ReportRejected) {
         println("ERROR: ${rejected.message}")

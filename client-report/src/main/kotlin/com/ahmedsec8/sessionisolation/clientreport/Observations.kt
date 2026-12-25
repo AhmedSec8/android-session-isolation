@@ -13,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
-import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
@@ -25,7 +24,13 @@ private val RECORDING = Json { prettyPrint = true }
  * An observation together with the files that prove it. The content is null if a file should be there and is not. [hidden]
  * is the number of private values that were taken out of them.
  */
-class Observed(val observation: Observation, val files: List<Pair<Attachment, ByteArray?>>, val hidden: Int = 0)
+class Observed(
+    val observation: Observation,
+    val files: List<Pair<Attachment, ByteArray?>>,
+    val hidden: Int = 0,
+    /** What was read from a screen, without private values. Whatever else a record needs from it comes from here. */
+    val screen: ScreenRun? = null,
+)
 
 /** The files that exist, by the id of their attachment. */
 fun contentOf(observed: List<Observed>): Map<String, ByteArray> =
@@ -39,6 +44,7 @@ fun observeState(recorded: Trace, adapter: String, subject: Subject): Observed {
     val (text, hidden) = Privacy.hide(RECORDING.encodeToString(Trace.serializer(), recorded))
     val trace = if (hidden == 0) recorded else RECORDING.decodeFromString(Trace.serializer(), text)
     val judgement = Judge.judge(trace)
+    if (hidden > 0) requireSameResult(trace.scenario.name, Judge.judge(recorded).verdict, judgement.verdict)
     val names = sessionNames(trace)
     val caseId = trace.scenario.planCase ?: trace.scenario.name
     val attemptId = "$caseId-${trace.attempt}"
@@ -63,13 +69,14 @@ fun observeState(recorded: Trace, adapter: String, subject: Subject): Observed {
 fun observeScreen(original: ScreenRun, readingsFile: Path, subject: Subject, adapter: String = original.adapter): Observed {
     val (text, hidden) = Privacy.hide(readingsFile.readText())
     val run = if (hidden == 0) original else RECORDING.decodeFromString(ScreenRun.serializer(), text)
+    if (hidden > 0) requireSameResult(run.caseId, ScreenJudge.judge(original).verdict, ScreenJudge.judge(run).verdict)
     val prefix = "screen-$adapter-${subject.variant}-${run.attemptId}"
     val readings = text.encodeToByteArray()
     val files = buildList<Pair<Attachment, ByteArray?>> {
         add(Attachment(prefix, "attachments/$prefix.json", AttachmentKind.SCREEN_READINGS, ReportFolder.sha256(readings)) to readings)
         run.readings.forEachIndexed { index, reading ->
             val name = reading.screenshot ?: return@forEachIndexed
-            val picture = readingsFile.resolveSibling(Path.of(name).name).takeIf { it.exists() }?.readBytes()
+            val picture = readingsFile.resolveSibling(Path.of(name).name).takeIf(ReportFolder::isPicture)?.readBytes()
             val id = "$prefix-${index + 1}"
             add(
                 Attachment(
@@ -79,7 +86,12 @@ fun observeScreen(original: ScreenRun, readingsFile: Path, subject: Subject, ada
             )
         }
     }
-    return Observed(judgeScreen(run, adapter, subject, files.map { it.first.id }), files, hidden)
+    return Observed(judgeScreen(run, adapter, subject, files.map { it.first.id }), files, hidden, run)
+}
+
+/** A replacement may never decide a result. It could, if a private value were part of another text on the same screen. */
+private fun requireSameResult(case: String, original: Verdict, withoutPrivateValues: Verdict) = require(original == withoutPrivateValues) {
+    "$case is $original, and $withoutPrivateValues once private values are hidden. Use a test account with made-up data for it"
 }
 
 private fun judgeScreen(run: ScreenRun, adapter: String, subject: Subject, evidence: List<String>): Observation {
@@ -102,7 +114,12 @@ internal fun judgeAgain(observation: Observation, recording: String): Observatio
     val subject = Subject(observation.variant, observation.role, observation.expected)
     return when (observation.layer) {
         Layer.STATE -> observeState(RECORDING.decodeFromString(Trace.serializer(), recording), observation.adapter, subject).observation
-        Layer.SCREEN -> judgeScreen(RECORDING.decodeFromString(ScreenRun.serializer(), recording), observation.adapter, subject, observation.evidence)
+        Layer.SCREEN -> {
+            val run = RECORDING.decodeFromString(ScreenRun.serializer(), recording)
+            val pictures = run.readings.count { it.screenshot != null }
+            require(observation.evidence.size == 1 + pictures) { "${observation.key} names ${observation.evidence.size - 1} pictures, its recording $pictures" }
+            judgeScreen(run, observation.adapter, subject, observation.evidence)
+        }
     }
 }
 
@@ -142,10 +159,20 @@ fun requireOneBuildOnOneDevice(runs: List<ScreenRun>, version: String? = null) {
     require(devices.size <= 1) {
         "The screen was read on ${devices.size} devices (${devices.joinToString { it.model }}). Use one, and make a report for each"
     }
+    val apps = runs.map { it.app.id to it.app.build }.distinct()
+    require(apps.size <= 1) { "The screen readings are from different apps or builds: ${apps.joinToString { (id, build) -> "$id ($build)" }}" }
     val versions = runs.map { it.app.version }.distinct()
     require(versions.size <= 1 && (version == null || versions.all { it == version })) {
         "The screen readings are from version ${versions.joinToString()}" + version?.let { ", this run is about version $it" }.orEmpty()
     }
+}
+
+/** An earlier run to compare with. What it says is only taken over as far as its own files still prove it. */
+fun readEarlierRun(file: Path): RunRecord {
+    val record = readRecord(file)
+    if (record.contractVersion != RunRecord.CONTRACT_VERSION) return record // It is named in the report, and nothing is compared.
+    require(file.name == "results.json") { "The record of a run is its results.json, with its files beside it, not ${file.name}" }
+    return ReportFolder(file.toAbsolutePath().parent).supportedRecord()
 }
 
 /** Compares case by case with an earlier run of the same [project], but only if both were judged by the same rules. */

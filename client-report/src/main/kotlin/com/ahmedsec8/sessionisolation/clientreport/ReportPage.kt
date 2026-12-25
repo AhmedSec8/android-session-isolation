@@ -14,16 +14,24 @@ internal class Html(val markup: String) {
 
 internal fun escaped(text: String): Html = Html(
     buildString(text.length) {
-        for (char in text) when (char) {
+        for (char in printable(text)) when (char) {
             '&' -> append("&amp;")
             '<' -> append("&lt;")
             '>' -> append("&gt;")
             '"' -> append("&quot;")
             '\'' -> append("&#39;")
+            // In an attribute, an XML reader turns these into spaces unless they are written like this.
+            '\t', '\n', '\r' -> append("&#").append(char.code).append(';')
             else -> append(char)
         }
     },
 )
+
+/** Most control characters and half a letter: an app can show them, and a page has no way to write them. */
+private val NOT_IN_XML = Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]")
+
+/** A recorded text as it can stand on a page. */
+internal fun printable(text: String): String = NOT_IN_XML.replace(text, "\uFFFD")
 
 /** What was proven, and at which step of the recording, for [ReportCheck]. */
 internal fun differencesFact(observation: Observation): String = observation.differences.joinToString(" ") { "${it.kind}@${it.step}" }
@@ -447,7 +455,7 @@ internal class ReportPage(
             val first = languages.first()
             append("<!DOCTYPE html>\n<html lang=\"${first.code}\" dir=\"${first.direction}\"><head><meta charset=\"utf-8\" />")
             append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />")
-            append("<title>${pages.first().t("title")}</title><style>${languages.joinToString("", transform = ::fonts)}${text("report.css")}</style></head><body>")
+            append("<title>${pages.first().t("title")}</title><style>${fonts(Language.ARABIC in languages)}${text("report.css")}</style></head><body>")
             if (languages.size > 1) {
                 for (language in languages) {
                     val chosen = if (language == first) " checked=\"checked\"" else ""
@@ -461,15 +469,18 @@ internal class ReportPage(
             append("<script>$SCRIPT</script></body></html>\n")
         }
 
-        /** The same letters on every computer and phone. Without this each of them would pick an Arabic font of its own. */
-        private fun fonts(language: Language): String {
-            val (family, regular, semiBold) = when (language) {
-                Language.ARABIC -> Triple("IBM Plex Sans Arabic", "IBMPlexSansArabic-Regular", "IBMPlexSansArabic-SemiBold")
-                Language.ENGLISH -> Triple("IBM Plex Sans", "IBMPlexSans-Regular-Latin1", "IBMPlexSans-SemiBold-Latin1")
-            }
-            return listOf(400 to regular, 600 to semiBold).joinToString("") { (weight, file) ->
+        /**
+         * Ordinary letters, and the same ones on every computer and phone: the Naskh of printed Arabic, and a Latin with the
+         * shapes and widths of Arial. Naskh letters are small for their size, so they are drawn a little larger.
+         */
+        private fun fonts(arabic: Boolean): String {
+            val latin = listOf("Arimo" to "Arimo-Regular", "Arimo" to "Arimo-Bold")
+            val naskh = listOf("Noto Naskh Arabic" to "NotoNaskhArabic-Regular", "Noto Naskh Arabic" to "NotoNaskhArabic-Bold")
+            return (if (arabic) latin + naskh else latin).joinToString("") { (family, file) ->
+                val weight = if (file.endsWith("Bold")) 700 else 400
+                val size = if (family == "Arimo") "" else "size-adjust:112%;"
                 val data = Base64.getEncoder().encodeToString(resource("fonts/$file.woff2"))
-                "@font-face{font-family:\"$family\";font-weight:$weight;src:url(data:font/woff2;base64,$data) format(\"woff2\")}\n"
+                "@font-face{font-family:\"$family\";font-weight:$weight;${size}src:url(data:font/woff2;base64,$data) format(\"woff2\")}\n"
             }
         }
 

@@ -11,9 +11,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.nio.file.Files
 import java.util.Locale
 import kotlin.io.path.Path
@@ -109,9 +112,10 @@ class ClientReportTest {
     @Test
     fun `each language brings its own letters`() {
         val pages = pages(correct + cleanScreens)
-        for ((language, family) in mapOf(Language.ARABIC to "IBM Plex Sans Arabic", Language.ENGLISH to "IBM Plex Sans")) {
-            val fonts = Regex("@font-face\\{font-family:\"([^\"]+)\";font-weight:(\\d+);src:url\\(data:font/woff2;base64,d09GMg").findAll(pages.getValue(language))
-            assertEquals(listOf(family to "400", family to "600"), fonts.map { it.groupValues[1] to it.groupValues[2] }.toList())
+        for ((language, families) in mapOf(Language.ARABIC to listOf("Arimo", "Noto Naskh Arabic"), Language.ENGLISH to listOf("Arimo"))) {
+            val fonts = Regex("@font-face\\{font-family:\"([^\"]+)\";font-weight:(\\d+);(?:size-adjust:112%;)?src:url\\(data:font/woff2;base64,d09GMg")
+                .findAll(pages.getValue(language)).map { it.groupValues[1] to it.groupValues[2] }.toList()
+            assertEquals(families.flatMap { listOf(it to "400", it to "700") }, fonts)
         }
     }
 
@@ -398,11 +402,139 @@ class ClientReportTest {
     fun `private values are replaced, the same value everywhere by the same word`() {
         val text = """{"user": "ali@company.co.uk", "note": "ali@company.co.uk, sara@mail.net", "h": "Authorization: Bearer abcdefgh12345678", "password": "x y"}"""
         val expected = """{"user": "hidden-1", "note": "hidden-1, hidden-2", "h": "Authorization: Bearer hidden-3", "password": "hidden-4"}"""
-        assertEquals(expected to 4, Privacy.hide(text))
+        val (cleaned, count) = Privacy.hide(text)
+        assertEquals(Json.parseToJsonElement(expected) to 4, Json.parseToJsonElement(cleaned) to count)
         assertEquals("nothing is left to hide", expected to 0, Privacy.hide(expected))
         for (harmless in listOf("signed in as someone@example.com", "user-b [syn:s1:r2] synthetic failure", "\"password\": \"\"")) {
             assertEquals(harmless to 0, Privacy.hide(harmless))
         }
+    }
+
+    @Test
+    fun `tokens and passwords are found in every usual form`() {
+        val forms = listOf(
+            """{"access_token": "abc123xyz"}""", """{"refreshToken": "abc123xyz"}""", """{"x": {"api_key": "abc123xyz"}}""", """{"client_secret": "abc123xyz"}""",
+            """{"session_id": "abc123xyz"}""", """{"shown": {"cookie": "abc123xyz"}}""", """{"t": "password=abc123xyz&x=1"}""", """{"t": "token: abc123xyz"}""",
+            """{"t": "{\"token\":\"abc123xyz\"}"}""", """{"t": "Authorization: Basic abc123xyz"}""", """{"t": "Cookie: sid=abc123xyz; theme=dark"}""",
+            """{"t": "State(user=Ali, authToken=abc123xyz)"}""", """{"password": "abc123\"xyz"}""", """{"t": "password='abc 123xyz'"}""",
+        )
+        for (form in forms) {
+            val (cleaned, count) = Privacy.hide(form)
+            assertEquals(form, 1, count)
+            assertFalse(form, "123" in cleaned || "xyz" in cleaned)
+        }
+        for (harmless in listOf("""{"active_session": "A1"}""", """{"t": "Signed in as User A, 3 tokens left"}""", """{"marker": "[syn:s1:r2]"}""")) {
+            assertEquals(harmless to 0, Privacy.hide(harmless))
+        }
+    }
+
+    @Test
+    fun `a private value is hidden wherever it stands, also without anything that names it`() {
+        val (cleaned, count) = Privacy.hide("""{"markers": ["abcdefgh12345678"], "shown": {"h": "Bearer abcdefgh12345678", "pin": "test", "other": "a test"}}""")
+        assertEquals(2, count)
+        assertEquals(Json.parseToJsonElement("""{"markers": ["hidden-1"], "shown": {"h": "Bearer hidden-1", "pin": "hidden-2", "other": "a test"}}"""), Json.parseToJsonElement(cleaned))
+    }
+
+    @Test
+    fun `an address after a line break does not break the recording`() {
+        val (cleaned, count) = Privacy.hide("""{"t": "Welcome\nali@company.co.uk\tand more"}""")
+        assertEquals("""{"t": "Welcome\nhidden-1\tand more"}""", cleaned.replace(Regex("\\{\\s+"), "{").replace(Regex("\\s+\\}"), "}"))
+        assertEquals(1, count)
+    }
+
+    @Test(timeout = 20_000)
+    fun `a long text without spaces does not take minutes`() {
+        for (piece in listOf("a1", "a.", "x@y.", "token", "token:", "eyJabcdefgh.", "bearer ")) Privacy.hide(piece.repeat(200_000 / piece.length))
+    }
+
+    @Test
+    fun `hiding a value may not decide a result`() {
+        val source = temporary.newFolder().toPath()
+        screenResults(source)
+        val file = source.resolve("screen-A01.json")
+        // The password is also part of what only user A may see. Hidden there, it could no longer be found in a longer text.
+        file.writeText(file.readText().replace("note A1", "Horsebattery").replaceFirst("\"nothing\"", "\"nothing\", \"password\": \"Horsebattery staple\""))
+        val run = readScreenRuns(source).first { it.first.caseId == "A01" }.first
+        val refused = assertThrows(IllegalArgumentException::class.java) { observeScreen(run, file, Subject("fixed", Role.PRODUCT, Verdict.PASS)) }
+        assertTrue(refused.message, "made-up data" in refused.message!!)
+    }
+
+    @Test
+    fun `the device and the app of a report come without private values as well`() {
+        val source = temporary.newFolder().toPath()
+        screenResults(source) { it.copy(device = it.device.copy(model = "Phone of ali@company.co.uk")) }
+        val output = temporary.newFolder().toPath()
+        reportFromReadings(arrayOf("--readings=$source", "--output=$output"))
+        val written = Files.walk(output).use { files -> files.filter { Files.isRegularFile(it) }.toList() }
+        assertTrue(written.any { "Phone of hidden-1" in it.readText(Charsets.ISO_8859_1) })
+        assertFalse(written.any { "company.co.uk" in it.readText(Charsets.ISO_8859_1) })
+    }
+
+    @Test
+    fun `a text with line breaks or signs that no page can hold still has a report`() {
+        val source = temporary.newFolder().toPath()
+        val shown = "note A1\nsecond line\twith a tab\u0001 and more"
+        val leaking = screenResults(source, setOf("A01")) { run ->
+            if (run.caseId != "A01") run
+            else run.copy(readings = run.readings.mapIndexed { index, one -> if (index == run.readings.lastIndex) one.copy(shown = one.shown + ("note" to shown)) else one })
+        }
+        val page = pages(correct + leaking).getValue(Language.ENGLISH)
+        assertTrue("second line&#9;with a tab\uFFFD and" in page)
+        assertEquals("a\uFFFDb \uFFFDc \uFFFD", printable("a\u0000b \uD83Dc \uDE00"))
+        assertEquals("whole letters stay", "سحب \uD83D\uDE00\n", printable("سحب \uD83D\uDE00\n"))
+    }
+
+    // --- A run that came from somebody else ---------------------------------------------------------------------------
+
+    @Test
+    fun `a link is not taken for a picture, and neither is another file`() {
+        val secret = temporary.newFile().toPath().apply { writeText("a private key") }
+        val source = temporary.newFolder().toPath()
+        screenResults(source)
+        for (name in listOf("A01-BEFORE_SIGN_OUT.png", "A03-BEFORE_SIGN_OUT.png")) source.resolve(name).deleteExisting()
+        source.resolve("A01-BEFORE_SIGN_OUT.png").writeText("a private key")
+        assumeLinks { Files.createSymbolicLink(source.resolve("A03-BEFORE_SIGN_OUT.png"), secret) }
+        for ((run, file) in readScreenRuns(source).filter { it.first.caseId in setOf("A01", "A03") }) {
+            val observed = observeScreen(run, file, Subject("fixed", Role.PRODUCT, Verdict.PASS))
+            assertEquals(1, observed.files.count { it.second == null })
+        }
+    }
+
+    @Test
+    fun `a link that waits under the name of a report is replaced and not followed`() {
+        val mine = temporary.newFile().toPath().apply { writeText("mine") }
+        val folder = folder(correct + cleanScreens)
+        assumeLinks { Files.createSymbolicLink(folder.path.resolve("report.html"), mine) }
+        assertTrue("<html" in folder.writeReport(Language.entries).readText())
+        assertEquals("mine", mine.readText())
+        assertEquals("nothing half finished stays", emptyList<String>(), Files.list(folder.path).use { all -> all.map { it.fileName.toString() }.filter { "draft" in it }.toList() })
+    }
+
+    /** Windows only lets administrators make links. */
+    private fun assumeLinks(make: () -> Unit) = try {
+        make()
+    } catch (refused: IOException) {
+        assumeNoException(refused)
+    }
+
+    @Test
+    fun `a retest does not believe a verdict that its recording contradicts`() {
+        val earlier = folder(unguarded + cleanScreens)
+        assertEquals(Verdict.FAIL, readEarlierRun(earlier.recordFile).observations.first { it.attemptId == "A01-1" }.verdict)
+        earlier.edit { record -> record.withResult("A01-1") { it.copy(verdict = Verdict.PASS, reasonCode = REASON_OK, differences = emptyList()) } }
+        assertThrows(IllegalArgumentException::class.java) { readEarlierRun(earlier.recordFile) }
+        val copy = temporary.newFile("earlier.json").toPath().apply { writeText(earlier.recordFile.readText()) }
+        assertThrows(IllegalArgumentException::class.java) { readEarlierRun(copy) }
+    }
+
+    @Test
+    fun `a result with a recording cannot be called not run, and no picture disappears`() {
+        val hiddenFailure = folder(unguarded + cleanScreens)
+        hiddenFailure.edit { record -> record.withResult("A01-1") { it.copy(verdict = Verdict.NOT_RUN, reasonCode = REASON_NOT_READ, differences = emptyList()) } }
+        assertThrows(IllegalArgumentException::class.java) { hiddenFailure.supportedRecord() }
+        val lostPicture = folder(correct + cleanScreens)
+        lostPicture.edit { record -> record.withResult("A01-1", Layer.SCREEN) { it.copy(evidence = it.evidence.dropLast(1)) } }
+        assertThrows(IllegalArgumentException::class.java) { lostPicture.supportedRecord() }
     }
 
     @Test
@@ -430,6 +562,7 @@ class ClientReportTest {
         requireOneBuildOnOneDevice(listOf(run, run), "1")
         assertThrows(IllegalArgumentException::class.java) { requireOneBuildOnOneDevice(listOf(run, run.copy(device = DEVICE.copy(model = "other")))) }
         assertThrows(IllegalArgumentException::class.java) { requireOneBuildOnOneDevice(listOf(run), "2") }
+        assertThrows(IllegalArgumentException::class.java) { requireOneBuildOnOneDevice(listOf(run, run.copy(app = run.app.copy(id = "other")))) }
     }
 
     // --- Repeating a run ----------------------------------------------------------------------------------------------

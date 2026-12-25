@@ -119,7 +119,7 @@ internal object ReportCheck {
         val named = quotes("data-observed")
         if (named != involved) return "names $named instead of $involved"
         val quoted = quotes("data-first")
-        val expected = listOf("${first.step}", first.value)
+        val expected = listOf("${first.step}", printable(first.value))
         return if (quoted != expected && (quoted != null || observation.role != Role.COMPARISON)) "shows $quoted instead of $expected" else null
     }
 
@@ -135,7 +135,7 @@ internal object ReportCheck {
 
     private fun factsOf(observation: Observation): List<String> = listOf(
         observation.key, "${observation.role}", "${observation.verdict}", observation.reasonCode, differencesFact(observation),
-        observation.firstDifference?.value ?: "", observation.evidence.joinToString(" "),
+        printable(observation.firstDifference?.value ?: ""), observation.evidence.joinToString(" "),
     )
 
     private fun parse(page: String): Element {
