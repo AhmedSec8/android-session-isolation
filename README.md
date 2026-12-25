@@ -41,7 +41,7 @@ maven("https://jitpack.io") {
 and in the module with your ViewModel:
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:bd71074cfa")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:b69f0daa3965c022299818ba614830ff23a18534")
 ```
 
 **2. Connect your ViewModel.** Hand it the test's state, scope and data source, and forward three calls:

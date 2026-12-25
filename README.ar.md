@@ -53,7 +53,7 @@ maven("https://jitpack.io") {
 </div>
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:bd71074cfa")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:b69f0daa3965c022299818ba614830ff23a18534")
 ```
 
 <div dir="rtl">
