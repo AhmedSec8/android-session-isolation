@@ -16,7 +16,7 @@ Both pictures come from the UI test of this repository, after the same taps on a
 
 **On a phone.** Install `session-demo.apk` from the [latest release](https://github.com/AhmedSec8/android-session-isolation/releases/latest) and follow the four steps on its screen. It works offline, in English and Arabic.
 
-**In a browser.** The same page has two sample reports, before the fix and after it.
+**In a browser.** Two sample reports open directly: [before the fix](https://ahmedsec8.github.io/reports/android-before.html#en), and [after it](https://ahmedsec8.github.io/reports/android-after.html#en).
 
 **On a computer** with Java 17 or newer:
 

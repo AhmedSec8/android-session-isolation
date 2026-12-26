@@ -18,7 +18,7 @@
 
 **على الهاتف:** ثبّت <code dir="ltr">session-demo.apk</code> من [صفحة آخر إصدار](https://github.com/AhmedSec8/android-session-isolation/releases/latest) واتبع الخطوات الأربع الظاهرة على الشاشة. يعمل التطبيق دون إنترنت، بالعربية والإنجليزية حسب لغة الهاتف.
 
-**في المتصفح:** في الصفحة نفسها تقريران جاهزان، قبل الإصلاح وبعده.
+**في المتصفح:** تقريران جاهزان يُفتحان مباشرة، [قبل الإصلاح](https://ahmedsec8.github.io/reports/android-before.html#ar) و[بعده](https://ahmedsec8.github.io/reports/android-after.html#ar).
 
 **على الحاسوب،** مع Java 17 أو أحدث:
 
