@@ -146,7 +146,7 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 
 **What is covered**
 
-- One `StateFlow` per run. If a screen has several, write an adapter for each.
+- One `StateFlow` per run. If a screen has several, write an adapter for each. One that is put together with `combine` and `stateIn` is one state.
 - Complete markers and user names in the text your adapter renders. Put every field that can show data into that text, and leave out what changes by itself, such as a clock. A shortened preview or a counter is still noticed in the one-thread scenarios, because the text changes while nothing else happens.
 - The orders of events listed above. `DURING_RESPONSE_WRITE` interrupts the first write that carries an old answer; if an app writes several, for example from parallel requests, the later ones are not raced.
 
@@ -160,6 +160,49 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 - **finishes signing out later, in a coroutine:** the two-thread scenarios end `INCONCLUSIVE`.
 
 Coroutines that start at launch or at sign-in are taken to be collectors. If one of them acts on old data after more than 30 seconds of virtual time, that goes unnoticed. An app that blocks the calling thread forever blocks the test; a JUnit timeout helps.
+
+## An ordinary ViewModel
+
+It makes its state itself and works in `viewModelScope`:
+
+```kotlin
+class InboxViewModel(private val api: InboxApi) : ViewModel() {
+    private val _state = MutableStateFlow(Inbox())
+    val state = _state.asStateFlow()
+    …
+}
+```
+
+The one thing the test has to replace is the scope, because time in the test is virtual. Give the ViewModel a second constructor. `viewModelScope` is then whatever scope it was given, and nothing else in the class changes:
+
+```kotlin
+class InboxViewModel internal constructor(private val api: InboxApi, scope: CoroutineScope) : ViewModel(scope) {
+    constructor(api: InboxApi) : this(api, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+```
+
+The app goes on using the short one, which does what `ViewModel()` does by itself. With Hilt, `@Inject` stands before that one. `ViewModel(scope)` needs `androidx.lifecycle` 2.8 or newer.
+
+The adapter copies what the ViewModel shows into the state of the test:
+
+```kotlin
+class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
+    private val model = InboxViewModel({ token -> environment.backend.respond(token) }, environment.scope)
+    private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+
+    init {
+        environment.scope.launch { model.state.collect { shown.value = it } }
+    }
+
+    override fun signIn(login: SyntheticLogin) = model.signIn(login.user, login.token)
+    override fun signOut() = model.signOut()
+    override fun requestData() = model.refresh()
+    override fun exposedState() = model.state.value
+}
+```
+
+The recording then has what a screen would have collected. A value that is replaced before a collector could see it is not in there, and the scenarios with `severalThreads = true` cannot stop a write in the middle. For those, hand the ViewModel the state of the test, as in the README.
+
+If the app signs out somewhere else, such as in a repository that the ViewModel watches, create that in the adapter as well and call it from `signOut()`.
 
 ## Decisions worth questioning
 

@@ -1,5 +1,6 @@
 package com.ahmedsec8.sessionisolation
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -13,8 +14,12 @@ import java.io.IOException
 class AssertSessionIsolatedTest {
     private data class Inbox(val session: Int = 0, val user: String? = null, val message: String? = null, val loading: Boolean = false, val error: String? = null)
 
-    private class InboxSubject(private val environment: TestEnvironment<Inbox>, private val guarded: Boolean, tellsLoading: Boolean = true) :
-        SessionSubject<Inbox> {
+    private class InboxSubject(
+        private val environment: TestEnvironment<Inbox>,
+        private val guarded: Boolean,
+        tellsLoading: Boolean = true,
+        private val scope: CoroutineScope = environment.scope,
+    ) : SessionSubject<Inbox> {
         private val inbox: MutableStateFlow<Inbox> =
             environment.stateFlow(Inbox(), Inbox::loading.takeIf { tellsLoading }, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
         private var token = ""
@@ -30,7 +35,7 @@ class AssertSessionIsolatedTest {
             val session = inbox.value.session
             fun change(block: (Inbox) -> Inbox) = inbox.update { if (!guarded || it.session == session) block(it) else it }
             change { it.copy(loading = true, error = null) }
-            environment.scope.launch {
+            scope.launch {
                 try {
                     val message = environment.backend.respond(token)
                     change { it.copy(message = message, loading = false) }
@@ -66,5 +71,18 @@ class AssertSessionIsolatedTest {
         assertEquals("Session isolation: 10 of 11 scenarios passed, the others could not be decided.", failure.message!!.lines().first())
         assertTrue("INCONCLUSIVE SINGLE_SESSION" in failure.message!!)
         assertFalse("FAIL" in failure.message!!)
+        assertFalse("viewModelScope" in failure.message!!)
+    }
+
+    /** What happens to everybody who forgets it. Without this hint they would look for the reason in their state. */
+    @Test
+    fun `an app that works in a scope of its own is told so first`() {
+        val failure = assertThrows(AssertionError::class.java) {
+            assertSessionIsolated { InboxSubject(it, guarded = true, scope = CoroutineScope(it.dispatcher)) }
+        }
+        val lines = failure.message!!.lines().filter { it.isNotEmpty() }
+        assertTrue(lines[0].endsWith("scenarios passed, the others could not be decided."))
+        assertTrue(lines[1].startsWith("First of all: the app asked for data from a coroutine outside environment.scope"))
+        assertTrue("as in ViewModel(scope)" in lines[2])
     }
 }

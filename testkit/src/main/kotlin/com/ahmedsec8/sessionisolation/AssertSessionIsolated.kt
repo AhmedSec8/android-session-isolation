@@ -23,7 +23,11 @@ public fun <S : Any> assertSessionIsolated(
     settleBudget: Duration = 30.seconds,
     subject: SubjectFactory<S>,
 ) {
-    val check = SessionIsolationCheck(settleBudget, subject)
+    val backends = mutableListOf<ControlledBackend>()
+    val check = SessionIsolationCheck(settleBudget) { environment ->
+        backends += environment.backend
+        subject.create(environment)
+    }
     val results = Scenario.entries.filter { severalThreads || !it.needsTwoThreads }.associateWith { scenario ->
         (1..scenario.attempts).map { Judge.judge(check.run(scenario, delivery, it)) }.maxBy { it.verdict.badness }
     }
@@ -34,10 +38,16 @@ public fun <S : Any> assertSessionIsolated(
         buildString {
             append("Session isolation: ${results.size - problems.size} of ${results.size} scenarios passed")
             append(if (failed == 0) ", the others could not be decided." else ", $failed failed.")
+            if (backends.any { it.askedFromOutside }) append("\n\n$OUTSIDE")
             for ((scenario, judgement) in problems) append("\n\n${judgement.verdict} $scenario: ${scenario.title}\n  ${judgement.reason}")
         },
     )
 }
+
+private const val OUTSIDE =
+    "First of all: the app asked for data from a coroutine outside environment.scope, so the test could not follow all of its work.\n" +
+        "An ordinary viewModelScope does that. Hand the ViewModel the scope of the test, as in ViewModel(scope):\n" +
+        "https://github.com/AhmedSec8/android-session-isolation/blob/main/docs/METHOD.md#an-ordinary-viewmodel"
 
 private val Verdict.badness: Int get() = listOf(Verdict.PASS, Verdict.INCONCLUSIVE, Verdict.FAIL).indexOf(this)
 

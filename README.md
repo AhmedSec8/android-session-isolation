@@ -41,7 +41,7 @@ maven("https://jitpack.io") {
 and in the module with your ViewModel:
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.1")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.2")
 ```
 
 **2. Connect your ViewModel.** Hand it the test's state, scope and data source, and forward three calls:
@@ -58,6 +58,16 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
     override fun signOut() = model.signOut()
     override fun requestData() = model.refresh()
     override fun exposedState() = model.state.value
+}
+```
+
+Most ViewModels make their state themselves. Leave that as it is, and copy what it shows; [an ordinary ViewModel](docs/METHOD.md#an-ordinary-viewmodel) has the whole example:
+
+```kotlin
+private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+
+init {
+    environment.scope.launch { model.state.collect { shown.value = it } }
 }
 ```
 

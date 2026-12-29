@@ -15,6 +15,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -268,6 +272,54 @@ class OrdinaryAppsTest {
         for (app in listOf(idleSignOut, question, impatient)) {
             assertEquals(emptyList<Enum<*>>(), results(app = app).values.flatten().filter { it is ViolationKind })
         }
+    }
+
+    /** The app makes its state itself, out of two flows, and the adapter copies what it shows. Written twice, with and without the guard. */
+    private class OwnState(environment: TestEnvironment<Screen>, private val guarded: Boolean) : SessionSubject<Screen> {
+        private val api = environment.backend
+        private val scope = environment.scope
+        private val user = MutableStateFlow<String?>(null)
+        private val load = MutableStateFlow(Screen())
+        private val shown = environment.stateFlow(Screen(), Screen::loading, { it.error != null }) { "${it.user} ${it.data} ${it.loading} ${it.error}" }
+        private val state = combine(user, load) { user, load -> load.copy(user = user) }
+            .stateIn(scope, SharingStarted.WhileSubscribed(5_000), Screen())
+        private var token: String? = null
+
+        init {
+            scope.launch { state.collect { shown.value = it } }
+        }
+
+        override fun signIn(login: SyntheticLogin) {
+            token = login.token
+            user.value = login.user
+            load.value = Screen()
+        }
+
+        override fun signOut() {
+            token = null
+            user.value = null
+            load.value = Screen()
+        }
+
+        override fun requestData() {
+            val asking = token ?: return
+            fun change(block: (Screen) -> Screen) = load.update { if (!guarded || token == asking) block(it) else it }
+            change { it.copy(loading = true, error = null) }
+            scope.launch {
+                val answer = runCatching { api.respond(asking) }
+                change { now -> answer.fold({ now.copy(data = it, loading = false) }, { now.copy(loading = false, error = it.message) }) }
+            }
+        }
+
+        override fun exposedState(): Screen = state.value
+    }
+
+    @Test
+    fun `a state that the app makes itself, copied by the adapter`() {
+        val oneThread = Scenario.entries.filterNot { it.needsTwoThreads }
+        assertEquals(emptyMap<Scenario, Set<Enum<*>>>(), results(oneThread) { OwnState(it, guarded = true) })
+        val nothingToFind = setOf(Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION, Scenario.DURING_PROCESSING)
+        assertEquals(oneThread.toSet() - nothingToFind, results(oneThread) { OwnState(it, guarded = false) }.keys)
     }
 
     // --- Defects -----------------------------------------------------------------------------------------------------

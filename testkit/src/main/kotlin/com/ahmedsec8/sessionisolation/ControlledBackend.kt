@@ -106,6 +106,9 @@ public class ControlledBackend internal constructor(
         waiting?.resume(Unit)
     }
 
+    /** Whether the app has asked from a coroutine that is not in the environment's scope, such as one of an ordinary viewModelScope. */
+    internal val askedFromOutside: Boolean get() = synchronized(lock) { requests.any { it.handler == null } }
+
     internal fun handlersFinished(ids: List<Int>): Boolean = synchronized(lock) {
         requests.filter { it.id in ids }.all { it.handler?.isCompleted == true }
     }

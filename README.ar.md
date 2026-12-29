@@ -53,7 +53,7 @@ maven("https://jitpack.io") {
 </div>
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.1")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.2")
 ```
 
 <div dir="rtl">
@@ -74,6 +74,20 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
     override fun signOut() = model.signOut()
     override fun requestData() = model.refresh()
     override fun exposedState() = model.state.value
+}
+```
+
+<div dir="rtl">
+
+معظم الـ ViewModels تنشئ حالتها بنفسها. اتركها كما هي وانسخ ما تعرضه. المثال الكامل في [فقرة الـ ViewModel العادي](docs/METHOD.md#an-ordinary-viewmodel) بالإنجليزية:
+
+</div>
+
+```kotlin
+private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+
+init {
+    environment.scope.launch { model.state.collect { shown.value = it } }
 }
 ```
 
