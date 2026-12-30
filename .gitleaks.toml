@@ -1,0 +1,7 @@
+# What gitleaks looks for: its own rules, but for the test values named here.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "A made-up password in a test of the report."
+paths = ['''^client-report/src/test/''']
