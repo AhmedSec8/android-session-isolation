@@ -96,7 +96,11 @@ fun inboxIsIsolated() = assertSessionIsolated { InboxSubject(it) }
 
 هذا اختبار وحدة عادي يستغرق نحو ثانية. إذا تسرّب شيء، تذكر الرسالة في أي سيناريو حدث ذلك، وتعرض محتوى الحالة.
 
-إذا كان تطبيقك يغيّر الجلسة أو الحالة من خارج الخيط الرئيسي أيضًا، فاكتب <code dir="ltr">assertSessionIsolated(severalThreads = true)</code>. عندها تعمل ثلاثة سيناريوهات إضافية. وإذا كان يعرض الأخطاء في رسالة عابرة (snackbar) لا تظهر في هذه الحالة، فأضف <code dir="ltr">accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)</code>. المثال الكامل في [<code dir="ltr">OrdinaryViewModelTest</code>](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
+إذا كان تطبيقك يغيّر الجلسة أو الحالة من خارج الخيط الرئيسي أيضًا، فاكتب <code dir="ltr">assertSessionIsolated(severalThreads = true)</code>. عندها تعمل ثلاثة سيناريوهات إضافية. وإذا كان يحمي نفسه بإلغاء طلباته عند الخروج، ومكتبة الشبكة فيه تُسقط الطلب الملغى كما تفعل Retrofit وKtor، فأضف <code dir="ltr">delivery = DeliveryMode.HONOURS_CANCELLATION</code>. وإذا كان يعرض الأخطاء في رسالة عابرة (snackbar) لا تظهر في هذه الحالة، فأضف <code dir="ltr">accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)</code>. المثال الكامل في [<code dir="ltr">OrdinaryViewModelTest</code>](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
+
+## على تطبيق كتبه شخص آخر
+
+[Lissen](https://github.com/GrakovNe/lissen-android) مشغّل كتب صوتية مفتوح المصدر، فيه تسجيل دخول وخروج. تنجح شاشة المكتبة فيه، كما هي، في 11 سيناريو من 11. ولو أبقى التطبيق هذه الشاشة بعد خروج المستخدم لنجح منها 2 فقط. [ما الذي فُحص وكيف تعيد التجربة](examples/lissen/README.ar.md).
 
 ## تقرير العميل
 

@@ -82,7 +82,11 @@ FAIL AFTER_NEXT_LOAD: After the next user’s data has loaded
   The state was: user-b [syn:s1:r2] null
 ```
 
-If your app also changes its session or its state off the main thread, write `assertSessionIsolated(severalThreads = true)`; three more scenarios run then. If errors go to a snackbar, which this state does not know, write `accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)`. The complete example is [`OrdinaryViewModelTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
+If your app also changes its session or its state off the main thread, write `assertSessionIsolated(severalThreads = true)`; three more scenarios run then. If the app protects itself by cancelling its requests, and its client drops a cancelled request, as Retrofit and Ktor do, write `delivery = DeliveryMode.HONOURS_CANCELLATION`. If errors go to a snackbar, which this state does not know, write `accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)`. The complete example is [`OrdinaryViewModelTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
+
+## On an app by somebody else
+
+[Lissen](https://github.com/GrakovNe/lissen-android) is an open source audiobook player with sign-in and sign-out. Its library screen, unchanged, passes 11 of 11 scenarios. If the app kept that screen when somebody signs out, only 2 would pass. [What was checked and how to repeat it](examples/lissen).
 
 ## A report for the client
 

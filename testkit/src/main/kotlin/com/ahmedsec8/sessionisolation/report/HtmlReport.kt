@@ -100,6 +100,7 @@ internal class HtmlReport(private val report: IsolationReport) {
             is TraceEvent.SwitchAttempted ->
                 if (event.outcome == SwitchOutcome.OVERTOOK) "The session switched just before the write"
                 else "A lock kept the session from switching before the write"
+            is TraceEvent.ResponseAbandoned -> "The app had cancelled the old request, and a client that drops the answer then has nothing to deliver"
             else -> if (scenario.needsTwoThreads) "The response reached app code while sign-out was under way"
                 else "The response reached app code after its session had ended"
         }
@@ -183,7 +184,7 @@ internal class HtmlReport(private val report: IsolationReport) {
         is TraceEvent.RequestReceived -> "request ${event.request} received with session ${event.generation}’s token; answer will be ${event.marker}"
         is TraceEvent.ResponseReleased -> "response ${event.request} released by the backend" + failure(event.failureMarker)
         is TraceEvent.ResponseDelivered -> "response ${event.request} delivered to app code" + failure(event.failureMarker)
-        is TraceEvent.ResponseAbandoned -> "response ${event.request} never reached app code; the app had stopped waiting"
+        is TraceEvent.ResponseAbandoned -> "response ${event.request} never reached app code; the app had ${if (event.cancelled) "cancelled the request" else "stopped waiting"}"
         is TraceEvent.HandlerChecked ->
             "coroutine behind request ${event.request} " + if (event.finished) "finished" else "not confirmed finished"
         is TraceEvent.WorkChecked -> "other coroutines still running at the end: ${event.unfinished}"

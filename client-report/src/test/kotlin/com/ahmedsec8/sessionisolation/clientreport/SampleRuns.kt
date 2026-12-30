@@ -1,5 +1,6 @@
 package com.ahmedsec8.sessionisolation.clientreport
 
+import com.ahmedsec8.sessionisolation.DeliveryMode
 import com.ahmedsec8.sessionisolation.Scenario
 import com.ahmedsec8.sessionisolation.ScreenApp
 import com.ahmedsec8.sessionisolation.ScreenCheckpoint
@@ -13,6 +14,7 @@ import com.ahmedsec8.sessionisolation.SyntheticFailure
 import com.ahmedsec8.sessionisolation.SyntheticLogin
 import com.ahmedsec8.sessionisolation.TestEnvironment
 import com.ahmedsec8.sessionisolation.Verdict
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -28,7 +30,10 @@ internal enum class SampleApp {
     /** Shows whatever arrives. */
     UNGUARDED,
 
-    /** Same, but the spinner stops one write before the leak, and only while somebody is waiting. */
+    /** Never asks either, but cancels its requests at sign-out. */
+    CANCELS,
+
+    /** Same as UNGUARDED, but the spinner stops one write before the leak, and only while somebody is waiting. */
     LEAKS_WHILE_WAITING,
 
     /** Compares accounts instead of sessions. */
@@ -63,6 +68,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
 
     @Volatile
     private var token: String? = null
+    private val requests = mutableListOf<Job>()
 
     override fun signIn(login: SyntheticLogin) {
         state.update { SampleState(it.session + 1, login.user) }
@@ -71,6 +77,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
 
     override fun signOut() {
         token = null
+        if (app == SampleApp.CANCELS) requests.forEach { it.cancel() }
         state.update { SampleState(it.session + 1) }
     }
 
@@ -78,7 +85,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
         val asking = token ?: return
         state.update { it.copy(loading = true, error = if (app == SampleApp.KEEPS_ERRORS) it.error else null) }
         val asked = state.value
-        environment.scope.launch {
+        requests += environment.scope.launch {
             try {
                 show(asked, environment.backend.respond(asking))
             } catch (failure: SyntheticFailure) {
@@ -93,7 +100,7 @@ private class SampleSubject(private val app: SampleApp, private val environment:
             state.update { if (it.session == asked.session) it.showing() else other(it) }
         when (app) {
             SampleApp.CORRECT, SampleApp.KEEPS_ERRORS, SampleApp.UNGUARDED_ERRORS -> guarded()
-            SampleApp.UNGUARDED -> state.update { it.showing() }
+            SampleApp.UNGUARDED, SampleApp.CANCELS -> state.update { it.showing() }
             SampleApp.USER_ID_ONLY -> state.update { if (it.user == asked.user) it.showing() else it }
             SampleApp.COUNTS_OLD_ANSWERS -> guarded { it.copy(news = it.news + 1) }
             SampleApp.CHECKS_THEN_WRITES -> {
@@ -115,6 +122,9 @@ private class SampleSubject(private val app: SampleApp, private val environment:
 /** What a project of its own would pass to [writeClientReport]. */
 internal fun reportOn(app: SampleApp, output: Path, language: String, retestOf: Path? = null, screenReadings: Path? = null): Path =
     writeClientReport("Shop", "1", language, output, severalThreads = true, screenReadings, retestOf) { SampleSubject(app, it) }
+
+internal fun reportOnCancelling(output: Path): Path =
+    writeClientReport("Shop", "1", "both", output, delivery = DeliveryMode.HONOURS_CANCELLATION) { SampleSubject(SampleApp.CANCELS, it) }
 
 internal const val CARD = "profile-card"
 internal val DEVICE = ScreenDevice("maker", "model", "15", 35, emulator = false, locale = "en-US")

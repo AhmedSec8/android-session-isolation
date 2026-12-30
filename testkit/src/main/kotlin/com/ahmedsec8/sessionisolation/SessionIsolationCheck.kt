@@ -84,7 +84,7 @@ private class ScenarioRun<S : Any>(
     override val backgroundDispatcher: BackgroundDispatcher = BackgroundDispatcher(virtual)
     override val scope: CoroutineScope =
         CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, failure -> recordFailure(failure) })
-    override val backend: ControlledBackend = ControlledBackend(recorder, delivery, roots::contains)
+    override val backend: ControlledBackend = ControlledBackend(recorder, delivery, roots::contains) { it.belongsToCollector() }
 
     init {
         Dispatchers.setMain(dispatcher) // before the app makes anything that works there
@@ -483,7 +483,15 @@ private class ScenarioRun<S : Any>(
         return roots.flatMap { it.descendants() }.filter { it is CoroutineScope && !it.isCompleted }.toSet()
     }
 
-    private fun unfinishedWork(): Set<Job> = runningCoroutines() - longLived
+    private fun unfinishedWork(): Set<Job> = runningCoroutines().filterNot { it.belongsToCollector() }.toSet()
+
+    /**
+     * A long-lived coroutine, or what it runs for itself, such as the inner flow of `flatMapLatest`. After [settle] such a
+     * one on the test dispatcher only waits for the next event. On any other dispatcher it may still be at work.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun Job.belongsToCollector(): Boolean =
+        interceptor() in virtualDispatchers && generateSequence(this) { it.parent }.any { it in longLived }
 
     /** The same without those that cannot go on before the backend answers. */
     private fun busyCoroutines(): Set<Job> = unfinishedWork() - backend.waitingCoroutines()

@@ -4,20 +4,33 @@ import com.ahmedsec8.sessionisolation.EvidenceGap.ERROR_NOT_OBSERVED
 import com.ahmedsec8.sessionisolation.EvidenceGap.LATE_RESPONSE_NOT_DELIVERED
 import com.ahmedsec8.sessionisolation.EvidenceGap.LOADING_NOT_OBSERVED
 import com.ahmedsec8.sessionisolation.ViolationKind.CURRENT_DATA_REJECTED
+import com.ahmedsec8.sessionisolation.ViolationKind.DATA_AFTER_SIGN_OUT
 import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_CLEARED
 import com.ahmedsec8.sessionisolation.ViolationKind.ERROR_NOT_SHOWN
 import com.ahmedsec8.sessionisolation.ViolationKind.OLD_ERROR
 import com.ahmedsec8.sessionisolation.ViolationKind.OTHER_USERS_DATA
+import com.ahmedsec8.sessionisolation.ViolationKind.STATE_DISTURBED
 import com.ahmedsec8.sessionisolation.ViolationKind.WRONG_LOADING_STATE
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flatMapMerge
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,6 +38,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
@@ -83,10 +97,14 @@ class OrdinaryAppsTest {
     }
 
     /** What each scenario leaves open or proves wrong, for those that do not pass. */
-    private fun results(scenarios: List<Scenario> = Scenario.entries, app: SubjectFactory<Screen>): Map<Scenario, Set<Enum<*>>> =
+    private fun results(
+        scenarios: List<Scenario> = Scenario.entries,
+        delivery: DeliveryMode = DeliveryMode.SURVIVES_CANCELLATION,
+        app: SubjectFactory<Screen>,
+    ): Map<Scenario, Set<Enum<*>>> =
         scenarios.associateWith { scenario ->
             (1..scenario.attempts).flatMap { attempt ->
-                val judgement = Judge.judge(SessionIsolationCheck(factory = app).run(scenario, attempt = attempt))
+                val judgement = Judge.judge(SessionIsolationCheck(factory = app).run(scenario, delivery, attempt))
                 judgement.violations.map { it.kind }.ifEmpty { judgement.gaps }
             }.toSet()
         }.filterValues { it.isNotEmpty() }
@@ -219,6 +237,18 @@ class OrdinaryAppsTest {
             }
         }
         assertEquals(mapOf(Scenario.SINGLE_SESSION to setOf(LOADING_NOT_OBSERVED)), results)
+    }
+
+    @Test
+    fun `a request that only timed out does not count as cancelled`() {
+        val app = SubjectFactory<Screen> {
+            object : App(it) {
+                override suspend fun fetch(token: String) = withTimeout(20_000) { super.fetch(token) }
+                override fun failed(now: Screen, reason: String) = now
+            }
+        }
+        val judgement = Judge.judge(SessionIsolationCheck(factory = app).run(Scenario.AFTER_NEXT_LOAD, DeliveryMode.HONOURS_CANCELLATION))
+        assertEquals(true, LATE_RESPONSE_NOT_DELIVERED in judgement.gaps)
     }
 
     @Test
@@ -479,6 +509,111 @@ class OrdinaryAppsTest {
             }
         }.run(Scenario.NEXT_LOAD_PENDING)
         assertEquals(OTHER_USERS_DATA, Judge.judge(trace).gravestViolation?.kind)
+    }
+
+    /**
+     * The usual shape of a newer app: a refresh is an event in a flow, the request is made inside of a collector that never
+     * ends, and `stateIn` keeps the result. All of it runs in a scope of the app's own.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private class Flows(private val environment: TestEnvironment<Screen>, private val latestOnly: Boolean) : SessionSubject<Screen> {
+        private data class Ask(val user: String?, val token: String?, val number: Int)
+
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also(environment::follow)
+        private val asks = MutableStateFlow(Ask(null, null, 0))
+        private fun answerTo(ask: Ask) = flow {
+            val empty = Screen(user = ask.user)
+            if (ask.token == null || ask.number == 0) return@flow emit(empty)
+            emit(empty.copy(loading = true))
+            emit(
+                try {
+                    empty.copy(data = environment.backend.respond(ask.token))
+                } catch (failure: IOException) {
+                    empty.copy(error = failure.message)
+                },
+            )
+        }
+
+        val state = (if (latestOnly) asks.flatMapLatest(::answerTo) else asks.flatMapMerge(transform = ::answerTo))
+            .stateIn(scope, SharingStarted.WhileSubscribed(5_000), Screen())
+        private val shown = environment.stateFlow(Screen(), Screen::loading, { it.error != null }) { "${it.user} ${it.data} ${it.error}" }
+
+        init {
+            environment.scope.launch { state.collect { shown.value = it } }
+        }
+
+        override fun signIn(login: SyntheticLogin) {
+            asks.value = Ask(login.user, login.token, 0)
+        }
+
+        override fun signOut() {
+            asks.value = Ask(null, null, 0)
+        }
+
+        override fun requestData() = asks.update { it.copy(number = it.number + 1) }
+        override fun exposedState(): Screen = state.value
+    }
+
+    @Test
+    fun `requests inside a collector that never ends`() {
+        val oneThread = Scenario.entries.filterNot { it.needsTwoThreads }
+        fun with(delivery: DeliveryMode, latestOnly: Boolean) = results(oneThread, delivery) { Flows(it, latestOnly) }
+        assertEquals("Retrofit and Ktor", emptyMap<Scenario, Set<Enum<*>>>(), with(DeliveryMode.HONOURS_CANCELLATION, latestOnly = true))
+        // flatMapLatest waits for the old request, so with a client that does not let go the old data stays on the screen.
+        assertEquals(setOf<Enum<*>>(DATA_AFTER_SIGN_OUT, STATE_DISTURBED), with(DeliveryMode.SURVIVES_CANCELLATION, latestOnly = true)[Scenario.WHILE_SIGNED_OUT])
+        for (delivery in DeliveryMode.entries) {
+            val leaking = with(delivery, latestOnly = false)
+            assertTrue(leaking.toString(), OTHER_USERS_DATA in leaking.getValue(Scenario.AFTER_NEXT_LOAD))
+        }
+    }
+
+    /** Collectors that a screen starts for itself, and that the next user's screen starts again. */
+    @Test
+    fun `a new model with collectors of its own for every session`() =
+        assertEquals(emptyMap<Scenario, Set<Enum<*>>>(), results(Scenario.entries.filterNot { it.needsTwoThreads }, app = ::NewModelEachTime))
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private class NewModelEachTime(private val environment: TestEnvironment<Screen>) : SessionSubject<Screen> {
+        private class Model(user: String, val token: String, val scope: CoroutineScope) {
+            val state = MutableStateFlow(Screen(user = user))
+
+            init {
+                state.map { it.data?.length }.shareIn(scope, SharingStarted.Lazily, 1)
+                scope.launch { state.map { it.loading }.collectLatest { delay(100) } }
+            }
+        }
+
+        private val shown = environment.stateFlow(Screen(), Screen::loading, { it.error != null }) { "${it.user} ${it.data} ${it.error}" }
+        private var model: Model? = null
+        private var screen: Job? = null
+
+        override fun signIn(login: SyntheticLogin) {
+            val opened = Model(login.user, login.token, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also(environment::follow))
+            screen = environment.scope.launch { opened.state.collect { shown.value = it } }
+            model = opened
+        }
+
+        override fun signOut() {
+            screen?.cancel()
+            model?.scope?.cancel()
+            model = null
+            shown.value = Screen()
+        }
+
+        override fun requestData() {
+            val asking = model ?: return
+            asking.state.update { it.copy(loading = true, error = null) }
+            asking.scope.launch {
+                try {
+                    val data = environment.backend.respond(asking.token)
+                    asking.state.update { it.copy(data = data, loading = false) }
+                } catch (failure: IOException) {
+                    asking.state.update { it.copy(loading = false, error = failure.message) }
+                }
+            }
+        }
+
+        override fun exposedState(): Screen = model?.state?.value ?: Screen()
     }
 
     private companion object {

@@ -56,7 +56,8 @@ fun observeState(recorded: Trace, adapter: String, subject: Subject): Observed {
     }
     val observation = Observation(
         caseId, attemptId, Layer.STATE, adapter, subject.variant, subject.role, subject.expected, judgement.verdict,
-        reasonCode = differences.firstOrNull()?.kind ?: judgement.gaps.firstOrNull()?.name ?: REASON_OK,
+        reasonCode = differences.firstOrNull()?.kind ?: judgement.gaps.firstOrNull()?.name
+            ?: if (judgement.evidence.oldRequestCancelled) REASON_CANCELLED else REASON_OK,
         differences = differences,
         missing = judgement.gaps.map { it.name },
         timeline = stateTimeline(trace, names, judgement.firstViolation?.seq),

@@ -2,6 +2,7 @@ package com.ahmedsec8.sessionisolation
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -123,6 +124,47 @@ class AssertSessionIsolatedTest {
         }
         assertTrue(EvidenceGap.APP_FAILED.explanation in failure.message!!)
         assertSame(before, Thread.getDefaultUncaughtExceptionHandler())
+    }
+
+    /** Cancels at sign-out and never asks whose answer it is. */
+    private class CancellingInbox(private val environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
+        private val inbox = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+        private var token = ""
+        private var load: Job? = null
+
+        override fun signIn(login: SyntheticLogin) {
+            token = login.token
+            inbox.value = Inbox(user = login.user)
+        }
+
+        override fun signOut() {
+            load?.cancel()
+            inbox.value = Inbox()
+        }
+
+        override fun requestData() {
+            inbox.update { it.copy(loading = true, error = null) }
+            load = environment.scope.launch {
+                try {
+                    val message = environment.backend.respond(token)
+                    inbox.update { it.copy(message = message, loading = false) }
+                } catch (failure: IOException) {
+                    inbox.update { it.copy(loading = false, error = failure.message) }
+                }
+            }
+        }
+
+        override fun exposedState() = inbox.value
+    }
+
+    @Test
+    fun `cancelling is enough with a client that drops the answer, and only then`() {
+        assertSessionIsolated(delivery = DeliveryMode.HONOURS_CANCELLATION) { CancellingInbox(it) }
+        val failure = assertThrows(AssertionError::class.java) { assertSessionIsolated { CancellingInbox(it) } }
+        assertTrue(failure.message!!.startsWith("Session isolation: 3 of 11 scenarios passed, 8 failed."))
+        assertTrue("assertSessionIsolated(delivery = DeliveryMode.HONOURS_CANCELLATION)" in failure.message!!)
+        val leak = assertThrows(AssertionError::class.java) { assertSessionIsolated { InboxSubject(it, guarded = false) } }
+        assertFalse("no such hint where it would not help", "HONOURS_CANCELLATION" in leak.message!!)
     }
 
     @Test

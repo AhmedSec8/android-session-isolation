@@ -29,13 +29,14 @@ public class ControlledBackend internal constructor(
     private val recorder: TraceRecorder,
     private val mode: DeliveryMode,
     private val isRoot: (Job) -> Boolean,
+    private val isCollector: (Job) -> Boolean,
 ) {
     private class Pending(
         val id: Int,
         val generation: Int,
         val marker: String,
         val caller: Job,
-        val handler: Job?,
+        val handlers: List<Job>?,
     ) {
         var continuation: Continuation<Unit>? = null
         var released = false
@@ -58,9 +59,10 @@ public class ControlledBackend internal constructor(
                 DeliveryMode.SURVIVES_CANCELLATION -> suspendCoroutine<Unit> { park(request, it) }
                 DeliveryMode.HONOURS_CANCELLATION -> suspendCancellableCoroutine<Unit> { park(request, it) }
             }
-        } catch (cancelled: CancellationException) {
-            recorder.record(ResponseAbandoned(request.id))
-            throw cancelled
+        } catch (stopped: CancellationException) {
+            val timedOut = generateSequence<Throwable>(stopped) { it.cause }.any { it is TimeoutCancellationException }
+            recorder.record(ResponseAbandoned(request.id, cancelled = !timedOut))
+            throw stopped
         }
         val failure = request.failure
         // An app that has stopped waiting discards the answer because of its age, not because of whose it is.
@@ -107,11 +109,17 @@ public class ControlledBackend internal constructor(
     }
 
     /** Whether the app has asked from a coroutine that nobody follows, such as one of a viewModelScope that was not named. */
-    internal val askedFromOutside: Boolean get() = synchronized(lock) { requests.any { it.handler == null } }
+    internal val askedFromOutside: Boolean get() = synchronized(lock) { requests.any { it.handlers == null } }
 
     internal fun handlersFinished(ids: List<Int>): Boolean = synchronized(lock) {
-        requests.filter { it.id in ids }.all { it.handler?.isCompleted == true }
+        requests.filter { it.id in ids }.all { it.isHandled }
     }
+
+    /**
+     * Whether the app is done with the answer. A request that is made inside of a collector is never "over" together with
+     * the collector: what counts is that everything it started for this request has ended.
+     */
+    private val Pending.isHandled: Boolean get() = handlers != null && handlers.all { it.isCompleted || isCollector(it) }
 
     /** Every coroutine that can do nothing before the driver releases an answer: those that asked, and their parents. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -119,8 +127,8 @@ public class ControlledBackend internal constructor(
         .flatMap { caller -> generateSequence(caller) { it.parent } }.toSet()
 
     internal fun recordHandlerStates() {
-        val handlers = synchronized(lock) { requests.associate { it.id to it.handler } }
-        for ((id, handler) in handlers) recorder.record(HandlerChecked(id, finished = handler?.isCompleted == true))
+        val handlers = synchronized(lock) { requests.associate { it.id to it.isHandled } }
+        for ((id, handled) in handlers) recorder.record(HandlerChecked(id, handled))
     }
 
     private fun open(token: String, caller: Job): Pending = recorder.atomically {
@@ -129,7 +137,7 @@ public class ControlledBackend internal constructor(
                 "The app sent a token that no synthetic login issued"
             }
             val id = requests.size + 1
-            val request = Pending(id, generation, "[syn:s$generation:r$id]", caller, outermostCoroutine(caller))
+            val request = Pending(id, generation, "[syn:s$generation:r$id]", caller, coroutinesAround(caller))
             requests += request
             recorder.registerResponse(request.marker)
             recorder.record(RequestReceived(id, generation, request.marker))
@@ -146,18 +154,15 @@ public class ControlledBackend internal constructor(
     }
 
     /**
-     * The outermost coroutine that led to this request, or null if it was launched in a scope that nobody follows.
-     * Only when this one ends is the app done with the response, including work after a dispatcher switch.
+     * Every coroutine that led to this request, or null if the outermost one was launched in a scope that nobody follows.
+     * Only when all of them have ended is the app done with the response, including work after a dispatcher switch.
+     * They are noted now, because a coroutine forgets its parent when it ends.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun outermostCoroutine(caller: Job): Job? {
-        var outermost: Job? = null
-        var current: Job? = caller
-        while (current != null && !isRoot(current)) {
-            if (current is CoroutineScope) outermost = current
-            current = current.parent
-        }
-        return outermost.takeIf { current != null }
+    private fun coroutinesAround(caller: Job): List<Job>? {
+        val all = generateSequence(caller) { it.parent }.toList()
+        val root = all.indexOfFirst(isRoot)
+        return if (root < 0) null else all.take(root).filter { it is CoroutineScope }
     }
 }
 

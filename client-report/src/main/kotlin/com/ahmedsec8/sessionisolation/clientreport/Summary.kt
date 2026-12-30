@@ -97,6 +97,9 @@ fun priorityOf(reasonCode: String): Priority = when (reasonCode) {
 }
 
 const val REASON_OK = "OK"
+
+/** A pass as well: the app cancelled the old request, so there was no answer that could have reached it. */
+const val REASON_CANCELLED = "REQUEST_CANCELLED"
 const val REASON_NO_DEVICE = "NO_DEVICE"
 const val REASON_NO_CODE = "NO_CODE"
 const val REASON_NOT_READ = "NOT_READ"

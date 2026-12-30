@@ -55,10 +55,13 @@ public sealed interface TraceEvent {
     @SerialName("response-delivered")
     public data class ResponseDelivered(val request: Int, val failureMarker: String? = null) : TraceEvent
 
-    /** The app stopped waiting before the response arrived: its client dropped the request, or it had timed out. */
+    /**
+     * The app stopped waiting before the response arrived. [cancelled] if it cancelled the request itself and its client
+     * then drops the answer; otherwise the request had timed out.
+     */
     @Serializable
     @SerialName("response-abandoned")
-    public data class ResponseAbandoned(val request: Int) : TraceEvent
+    public data class ResponseAbandoned(val request: Int, val cancelled: Boolean = false) : TraceEvent
 
     /** Whether the outermost app coroutine behind a request had ended when the run was over. */
     @Serializable

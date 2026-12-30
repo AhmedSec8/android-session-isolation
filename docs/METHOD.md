@@ -72,7 +72,7 @@ The technical report shows the verdict for each of the 425 runs. Three of the sc
 
 ## Response delivery
 
-By default a held response reaches the app even if the waiting coroutine was cancelled. Hand-written callback bridges behave like this. `HONOURS_CANCELLATION` models a client that drops the response instead. An app that depends on cancellation then ends `INCONCLUSIVE` in ten scenarios, because the old response never reached it, and fails `DURING_RESPONSE_WRITE`, because cancelling cannot stop code that already has its response.
+By default a held response reaches the app even if the waiting coroutine was cancelled. Hand-written callback bridges behave like this. `HONOURS_CANCELLATION` models a client that drops the response instead, as Retrofit and Ktor do. If the app has cancelled every request that was still open when its session ended, no old response can reach anybody, and that counts as much as one that arrived and was ignored. The report says which of the two it was. A request that merely timed out, or that nobody cancelled, proves nothing. `DURING_RESPONSE_WRITE` still fails such an app if it works on several threads, because cancelling cannot stop code that already has its response.
 
 One result of this may surprise: a design built on `flatMapLatest` fails with a client that ignores cancellation. `flatMapLatest` waits for the cancelled request to end before it publishes the signed-out state, so A's data stays on display until the old response arrives.
 
@@ -98,7 +98,7 @@ An exposure is conclusive by itself, so it is a `FAIL` even when other evidence 
 
 The recorder cannot notice an event it never recorded. Therefore the state holder counts its writes independently, underneath the recorder, and the two numbers must agree.
 
-Every request must have been answered and its outermost coroutine must have ended. Any other coroutine in the test scope must have ended too. Coroutines on the test dispatcher that were running before the first load, or that a sign-in on the test thread started directly, are exempt: they are taken to be long-lived collectors. Work launched in a scope the kit was not given, such as `GlobalScope`, is invisible unless it handles a request itself.
+Every request must have been answered and every coroutine around it must have ended. Any other coroutine in the test scope must have ended too. Coroutines on the test dispatcher that were running before the first load, or that a sign-in on the test thread started directly, are exempt, together with what they run for themselves: they are taken to be long-lived collectors. So a request may also be made inside of one, as with `flatMapLatest` and `stateIn`. Work launched in a scope the kit was not given, such as `GlobalScope`, is invisible unless it handles a request itself.
 
 ## The screen
 
@@ -153,7 +153,7 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 **If your app …**
 
 - **works on another dispatcher:** if it takes one from outside, give it `environment.backgroundDispatcher`, which is exact. Real ones such as `Dispatchers.IO` work too and get up to a second at each step. A collector that never ends and runs on one, for example through `flowOn(Dispatchers.Default)`, makes the scenario `INCONCLUSIVE`.
-- **protects itself only by cancelling requests at sign-out:** by default the fake backend answers cancelled requests too, as many callback bridges do, and the app fails. If your client really drops them, pass `delivery = DeliveryMode.HONOURS_CANCELLATION`. Most scenarios then end `INCONCLUSIVE`, because what never arrives cannot be tested.
+- **protects itself only by cancelling requests at sign-out:** by default the fake backend answers cancelled requests too, as many callback bridges do, and the app fails. If your client really drops them, as Retrofit and Ktor do, pass `delivery = DeliveryMode.HONOURS_CANCELLATION`. The message of a failed test says so where that is the difference.
 - **puts its own time limit on requests:** make `settleBudget` shorter than that limit, for example `2.seconds`. A request that timed out before the old response came proves nothing.
 - **signs out by itself after a while, or polls:** switch that off for the test.
 - **shows errors in a snackbar, or has no loading indicator:** `SINGLE_SESSION` ends `INCONCLUSIVE`, because this state cannot tell. If that is meant, say so with `accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)` or `LOADING_NOT_OBSERVED`. Nothing else can be accepted: without the other evidence nothing has been proven. The other scenarios are not affected.

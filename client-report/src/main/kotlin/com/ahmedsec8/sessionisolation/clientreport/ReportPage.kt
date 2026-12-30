@@ -225,8 +225,8 @@ internal class ReportPage(
 
     private fun observed(observation: Observation): Html = when (observation.verdict) {
         Verdict.PASS -> {
-            val specific = "ok.${observation.layer}.${observation.caseId}"
-            t(if (specific in texts.keys) specific else "ok.${observation.layer}")
+            val specific = listOf("${observation.reasonCode}.${observation.caseId}", observation.reasonCode, observation.caseId)
+            t(specific.map { "ok.${observation.layer}.$it" }.firstOrNull { it in texts.keys } ?: "ok.${observation.layer}")
         }
         Verdict.FAIL -> Html(
             observation.differences.joinToString(" ") {

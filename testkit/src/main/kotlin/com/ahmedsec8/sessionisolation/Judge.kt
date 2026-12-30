@@ -99,6 +99,8 @@ public data class PassEvidence(
     val freshDataShownAtEnd: Int?,
     val validUpdateShown: Int? = null,
     val recoveryShown: Int? = null,
+    /** True if [lateResponseHandled] is the moment the app cancelled the old request, so its answer could not come at all. */
+    val oldRequestCancelled: Boolean = false,
 )
 
 @Serializable
@@ -164,7 +166,8 @@ private class Reading(private val trace: Trace) {
 
     private val baselineShown: Int? =
         trace.entries.firstOrNull { it.seq < (signOut ?: Int.MAX_VALUE) && it.event.shows(first) }?.seq
-    private val lateResponseHandled: Int? = if (Proof.OLD_RESPONSE in proofs) lateResponseHandled() else null
+    private val oldRequestsCancelled: Int? = if (Proof.OLD_RESPONSE in proofs) oldRequestsCancelled() else null
+    private val lateResponseHandled: Int? = if (Proof.OLD_RESPONSE in proofs) lateResponseHandled() ?: oldRequestsCancelled else null
     private val freshDataShown: Int? =
         finalRead()?.takeIf { it.event.shows(last) && awaitedAnswerShown() != false }?.seq
 
@@ -184,6 +187,7 @@ private class Reading(private val trace: Trace) {
             freshDataShownAtEnd = freshDataShown,
             validUpdateShown = if (Proof.VALID_UPDATE in proofs) validUpdateShown() else null,
             recoveryShown = if (Proof.RECOVERY in proofs) recoveryShown() else null,
+            oldRequestCancelled = lateResponseHandled != null && lateResponseHandled == oldRequestsCancelled,
         )
         // A leak is itself the proof that the old response arrived, and the reason why the state did not stand still.
         val gaps = gaps(evidence) -
@@ -334,6 +338,24 @@ private class Reading(private val trace: Trace) {
             Scenario.DURING_PROCESSING -> baselineShown?.let { firstSessionDelivery(it + 1..nextStarted) }
             Scenario.UPDATE_BEFORE_SIGN_OUT, Scenario.SINGLE_SESSION -> null
         }
+    }
+
+    /**
+     * When the app had cancelled every request that was still open at the end of its session. The client drops the answer
+     * then ([DeliveryMode.HONOURS_CANCELLATION]), so it cannot reach anybody: as good as an answer that arrived and was
+     * ignored. A request that only timed out proves nothing, and neither does one that nobody cancelled. The two scenarios
+     * in which the answer has already reached the app are not decided by this.
+     */
+    private fun oldRequestsCancelled(): Int? {
+        if (trace.scenario == Scenario.DURING_RESPONSE_WRITE || trace.scenario == Scenario.DURING_PROCESSING) return null
+        val cancelled = eventsOf<ResponseAbandoned>().filter { it.event.cancelled }.associate { it.event.request to it.seq }
+        val ended = eventsOf<SignOutStarted>().associate { it.event.generation to it.seq }
+        val open = requests.filter { asked ->
+            val over = ended[asked.event.generation] ?: return@filter false
+            asked.seq < over && deliveries.none { it.event.request == asked.event.request && it.seq < over }
+        }
+        val moments = open.map { cancelled[it.event.request] ?: return null }
+        return moments.maxOrNull()
     }
 
     private fun deliveryDuringPause(point: PausePoint): Int? {

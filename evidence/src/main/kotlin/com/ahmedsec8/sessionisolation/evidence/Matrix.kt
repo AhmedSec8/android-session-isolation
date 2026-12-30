@@ -185,8 +185,9 @@ val MATRIX: List<MatrixRow> = listOf(
     control(
         "CancelOnlyStore", "Only cancels the request on sign-out.",
         ::CancelOnlyStore,
-        INCONCLUSIVE, INCONCLUSIVE, INCONCLUSIVE, INCONCLUSIVE, INCONCLUSIVE, FAIL, INCONCLUSIVE, INCONCLUSIVE,
-        INCONCLUSIVE, INCONCLUSIVE, INCONCLUSIVE, PASS, PASS, PASS,
+        // It cancels before it clears, so nothing can arrive any more. Only an answer that is already being written gets through.
+        PASS, PASS, PASS, PASS, PASS, FAIL, PASS, PASS,
+        PASS, PASS, PASS, PASS, PASS, PASS,
         delivery = HONOURS_CANCELLATION,
     ),
     control(

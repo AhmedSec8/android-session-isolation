@@ -209,6 +209,17 @@ class ClientReportTest {
         }
     }
 
+    /** Nothing arrived, so the report must not say that something did. */
+    @Test
+    fun `a pass because the request was cancelled says so`() {
+        val folder = reportOnCancelling(temporary.newFolder().toPath())
+        val page = folder.resolve("report.html").readText()
+        assertTrue("The app cancelled the request when the session ended" in page)
+        assertTrue("ألغى التطبيق الطلب عند انتهاء الجلسة" in page)
+        assertFalse("The old response reached the app and changed nothing" in page)
+        assertFalse("Both old responses reached the app" in page)
+    }
+
     @Test
     fun `a failure outside the planned cases is not hidden behind eight of eight`() {
         val race = stateResults(SampleApp.CHECKS_THEN_WRITES)
