@@ -156,53 +156,23 @@ The UI test covers A01, A03 and A04 on both builds. Each reading is stored with 
 - **protects itself only by cancelling requests at sign-out:** by default the fake backend answers cancelled requests too, as many callback bridges do, and the app fails. If your client really drops them, pass `delivery = DeliveryMode.HONOURS_CANCELLATION`. Most scenarios then end `INCONCLUSIVE`, because what never arrives cannot be tested.
 - **puts its own time limit on requests:** make `settleBudget` shorter than that limit, for example `2.seconds`. A request that timed out before the old response came proves nothing.
 - **signs out by itself after a while, or polls:** switch that off for the test.
-- **shows errors in a snackbar, or has no loading indicator:** `SINGLE_SESSION` ends `INCONCLUSIVE`. The other scenarios are not affected.
+- **shows errors in a snackbar, or has no loading indicator:** `SINGLE_SESSION` ends `INCONCLUSIVE`, because this state cannot tell. If that is meant, say so with `accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)` or `LOADING_NOT_OBSERVED`. Nothing else can be accepted: without the other evidence nothing has been proven. The other scenarios are not affected.
 - **finishes signing out later, in a coroutine:** the two-thread scenarios end `INCONCLUSIVE`.
 
 Coroutines that start at launch or at sign-in are taken to be collectors. If one of them acts on old data after more than 30 seconds of virtual time, that goes unnoticed. An app that blocks the calling thread forever blocks the test; a JUnit timeout helps.
 
 ## An ordinary ViewModel
 
-It makes its state itself and works in `viewModelScope`:
+It makes its state itself, works in `viewModelScope`, and has nothing in it for a test. The [README](../README.md#use-it-on-your-app) has the adapter for it. Two things make that possible:
 
-```kotlin
-class InboxViewModel(private val api: InboxApi) : ViewModel() {
-    private val _state = MutableStateFlow(Inbox())
-    val state = _state.asStateFlow()
-    …
-}
-```
+- While a scenario runs, `Dispatchers.Main` is the virtual clock of the test. `viewModelScope` works there, so no change in the app is needed.
+- `environment.follow(model.viewModelScope)` names the scope to the test. Without it nobody could tell whether the app is done with an old response, and the result would be `INCONCLUSIVE`. An app that crashes in this scope is noticed as well.
 
-The one thing the test has to replace is the scope, because time in the test is virtual. Give the ViewModel a second constructor. `viewModelScope` is then whatever scope it was given, and nothing else in the class changes:
-
-```kotlin
-class InboxViewModel internal constructor(private val api: InboxApi, scope: CoroutineScope) : ViewModel(scope) {
-    constructor(api: InboxApi) : this(api, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
-```
-
-The app goes on using the short one, which does what `ViewModel()` does by itself. With Hilt, `@Inject` stands before that one. `ViewModel(scope)` needs `androidx.lifecycle` 2.8 or newer.
-
-The adapter copies what the ViewModel shows into the state of the test:
-
-```kotlin
-class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
-    private val model = InboxViewModel({ token -> environment.backend.respond(token) }, environment.scope)
-    private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
-
-    init {
-        environment.scope.launch { model.state.collect { shown.value = it } }
-    }
-
-    override fun signIn(login: SyntheticLogin) = model.signIn(login.user, login.token)
-    override fun signOut() = model.signOut()
-    override fun requestData() = model.refresh()
-    override fun exposedState() = model.state.value
-}
-```
-
-The recording then has what a screen would have collected. A value that is replaced before a collector could see it is not in there, and the scenarios with `severalThreads = true` cannot stop a write in the middle. For those, hand the ViewModel the state of the test, as in the README.
+The recording has what a screen would have collected. A value that is replaced before a collector could see it is not in there, and the scenarios with `severalThreads = true` cannot stop a write in the middle. For those, let the ViewModel take its state from outside and hand it the one of the test, as [`ViewModelIsolationTest`](../demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt) does.
 
 If the app signs out somewhere else, such as in a repository that the ViewModel watches, create that in the adapter as well and call it from `signOut()`.
+
+Many apps never ask whose response it is, and are safe all the same, because sign-out removes the screen and its ViewModel with it: a cancelled `viewModelScope` writes nothing. [`UnchangedViewModelTest`](../demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/UnchangedViewModelTest.kt) shows both, that this holds, and what leaks if the same screen stays.
 
 ## Decisions worth questioning
 

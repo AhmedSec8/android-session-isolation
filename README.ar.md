@@ -53,22 +53,24 @@ maven("https://jitpack.io") {
 </div>
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.2")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.7.0")
 ```
 
 <div dir="rtl">
 
-**2. اربط الـ ViewModel.** أعطه الحالة والـ scope ومصدر البيانات من الاختبار، ومرّر إليه ثلاثة أوامر:
+**2. اربط الـ ViewModel.** لا يتغير شيء في التطبيق. صنف صغير داخل الاختبار يعطي الـ ViewModel مصدر بيانات وهميًا، وينسخ ما يعرضه، ويمرّر إليه ثلاثة أوامر:
 
 </div>
 
 ```kotlin
 class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
-    private val model = InboxViewModel(
-        fetchMessage = environment.backend::respond,
-        inbox = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" },
-        scope = environment.scope,
-    )
+    private val model = InboxViewModel(api = { token -> environment.backend.respond(token) })
+    private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+
+    init {
+        environment.follow(model.viewModelScope)
+        environment.scope.launch { model.state.collect { shown.value = it } }
+    }
 
     override fun signIn(login: SyntheticLogin) = model.signIn(login.user, login.token)
     override fun signOut() = model.signOut()
@@ -79,19 +81,7 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
 
 <div dir="rtl">
 
-معظم الـ ViewModels تنشئ حالتها بنفسها. اتركها كما هي وانسخ ما تعرضه. المثال الكامل في [فقرة الـ ViewModel العادي](docs/METHOD.md#an-ordinary-viewmodel) بالإنجليزية:
-
-</div>
-
-```kotlin
-private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
-
-init {
-    environment.scope.launch { model.state.collect { shown.value = it } }
-}
-```
-
-<div dir="rtl">
+إذا كان تطبيقك يزيل الشاشة عند الخروج، فأنشئ ViewModel جديدًا في <code dir="ltr">signIn()</code>، وأزل القديم في <code dir="ltr">signOut()</code> كما يفعل التطبيق: [مثال](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/UnchangedViewModelTest.kt).
 
 **3. اختبره.**
 
@@ -106,7 +96,7 @@ fun inboxIsIsolated() = assertSessionIsolated { InboxSubject(it) }
 
 هذا اختبار وحدة عادي يستغرق نحو ثانية. إذا تسرّب شيء، تذكر الرسالة في أي سيناريو حدث ذلك، وتعرض محتوى الحالة.
 
-إذا كان تطبيقك يغيّر الجلسة أو الحالة من خارج الخيط الرئيسي أيضًا، فاكتب <code dir="ltr">assertSessionIsolated(severalThreads = true)</code>. عندها تعمل ثلاثة سيناريوهات إضافية.
+إذا كان تطبيقك يغيّر الجلسة أو الحالة من خارج الخيط الرئيسي أيضًا، فاكتب <code dir="ltr">assertSessionIsolated(severalThreads = true)</code>. عندها تعمل ثلاثة سيناريوهات إضافية. وإذا كان يعرض الأخطاء في رسالة عابرة (snackbar) لا تظهر في هذه الحالة، فأضف <code dir="ltr">accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)</code>. المثال الكامل في [<code dir="ltr">OrdinaryViewModelTest</code>](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
 
 ## تقرير العميل
 

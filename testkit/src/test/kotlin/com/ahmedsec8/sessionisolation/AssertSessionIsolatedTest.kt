@@ -1,11 +1,14 @@
 package com.ahmedsec8.sessionisolation
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,6 +86,54 @@ class AssertSessionIsolatedTest {
         val lines = failure.message!!.lines().filter { it.isNotEmpty() }
         assertTrue(lines[0].endsWith("scenarios passed, the others could not be decided."))
         assertTrue(lines[1].startsWith("First of all: the app asked for data from a coroutine outside environment.scope"))
-        assertTrue("as in ViewModel(scope)" in lines[2])
+        assertTrue("environment.follow(model.viewModelScope)" in lines[2])
+    }
+
+    /** What an ordinary viewModelScope is, with a collector that lives as long as it does. */
+    private fun <S : Any> TestEnvironment<S>.ownScope() = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope ->
+        follow(scope)
+        scope.launch { MutableStateFlow(0).collect { } }
+    }
+
+    @Test
+    fun `an app keeps its own scope if the test follows it`() {
+        assertSessionIsolated { InboxSubject(it, guarded = true, scope = it.ownScope()) }
+        assertSessionIsolated(severalThreads = true) { InboxSubject(it, guarded = true, scope = it.ownScope()) }
+        val leak = assertThrows(AssertionError::class.java) {
+            assertSessionIsolated { InboxSubject(it, guarded = false, scope = it.ownScope()) }
+        }
+        val usual = assertThrows(AssertionError::class.java) { assertSessionIsolated { InboxSubject(it, guarded = false) } }
+        assertEquals("the same verdicts as in the scope of the test", usual.message, leak.message)
+    }
+
+    @Test
+    fun `a crash in a scope of the app's own is noticed`() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val failure = assertThrows(AssertionError::class.java) {
+            assertSessionIsolated {
+                val scope = it.ownScope()
+                val inbox = InboxSubject(it, guarded = true, scope = scope)
+                object : SessionSubject<Inbox> by inbox {
+                    override fun signOut() {
+                        inbox.signOut()
+                        scope.launch { error("a crash after sign-out") }
+                    }
+                }
+            }
+        }
+        assertTrue(EvidenceGap.APP_FAILED.explanation in failure.message!!)
+        assertSame(before, Thread.getDefaultUncaughtExceptionHandler())
+    }
+
+    @Test
+    fun `what an app shows elsewhere can be accepted, and nothing else`() {
+        assertSessionIsolated(accepted = setOf(EvidenceGap.LOADING_NOT_OBSERVED)) { InboxSubject(it, guarded = true, tellsLoading = false) }
+        val leak = assertThrows(AssertionError::class.java) {
+            assertSessionIsolated(accepted = setOf(EvidenceGap.LOADING_NOT_OBSERVED)) { InboxSubject(it, guarded = false, tellsLoading = false) }
+        }
+        assertTrue(leak.message!!.startsWith("Session isolation: 3 of 11 scenarios passed, 8 failed."))
+        assertThrows(IllegalArgumentException::class.java) {
+            assertSessionIsolated(accepted = setOf(EvidenceGap.LATE_RESPONSE_NOT_DELIVERED)) { InboxSubject(it, guarded = true) }
+        }
     }
 }

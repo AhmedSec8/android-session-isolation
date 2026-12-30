@@ -15,12 +15,17 @@ import com.ahmedsec8.sessionisolation.TraceEvent.Step
 import com.ahmedsec8.sessionisolation.TraceEvent.SwitchAttempted
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -34,8 +39,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Runs in local JVM tests, not on a device: the two-thread scenarios ask the JVM who owns a lock.
  *
+ * While it runs, [Dispatchers.Main] is the virtual [TestEnvironment.dispatcher]. Afterwards it is what it was without a test.
+ *
  * @param settleBudget virtual time the app gets to react to each step.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 public class SessionIsolationCheck<S : Any>(
     private val settleBudget: Duration = 30.seconds,
     private val factory: SubjectFactory<S>,
@@ -47,7 +55,11 @@ public class SessionIsolationCheck<S : Any>(
         attempt: Int = 1,
     ): Trace {
         require(attempt in 1..scenario.attempts) { "$scenario has ${scenario.attempts} attempt(s), not $attempt" }
-        return ScenarioRun(scenario, delivery, attempt, settleBudget, factory).execute()
+        try {
+            return ScenarioRun(scenario, delivery, attempt, settleBudget, factory).execute()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }
 
@@ -63,13 +75,20 @@ private class ScenarioRun<S : Any>(
     private val scheduler = TestCoroutineScheduler()
     private val job = SupervisorJob()
 
+    /** [job], and those of the scopes that the app has made itself. Two threads can sign in, and so add one. */
+    private val roots = CopyOnWriteArraySet(listOf<Job>(job))
+
     private val virtual = StandardTestDispatcher(scheduler)
 
     override val dispatcher: VirtualTimeDispatcher = VirtualTimeDispatcher(virtual)
     override val backgroundDispatcher: BackgroundDispatcher = BackgroundDispatcher(virtual)
     override val scope: CoroutineScope =
         CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, failure -> recordFailure(failure) })
-    override val backend: ControlledBackend = ControlledBackend(recorder, delivery, job)
+    override val backend: ControlledBackend = ControlledBackend(recorder, delivery, roots::contains)
+
+    init {
+        Dispatchers.setMain(dispatcher) // before the app makes anything that works there
+    }
 
     private lateinit var written: CountedStateFlow<S>
     private lateinit var state: RecordingStateFlow<S>
@@ -103,7 +122,22 @@ private class ScenarioRun<S : Any>(
         return state
     }
 
+    override fun follow(scope: CoroutineScope) {
+        roots += scope.coroutineContext.job
+    }
+
     fun execute(): Trace {
+        // A scope of the app's own does not have our handler, and a crash in it must not go unnoticed either.
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, failure -> recordFailure(failure) }
+        try {
+            return observe()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    private fun observe(): Trace {
         try {
             openFirstSession()
             play()
@@ -116,7 +150,7 @@ private class ScenarioRun<S : Any>(
             recorder.record(RecordingClosed(written.writes))
             recorder.snapshot()
         }
-        job.cancel()
+        roots.forEach { it.cancel() }
         return Trace(scenario, delivery, entries, attempt)
     }
 
@@ -446,7 +480,7 @@ private class ScenarioRun<S : Any>(
     private fun runningCoroutines(): Set<Job> {
         fun Job.descendants(): Sequence<Job> = children.flatMap { sequenceOf(it) + it.descendants() }
         // A bare Job or SupervisorJob is a container, not work.
-        return job.descendants().filter { it is CoroutineScope && !it.isCompleted }.toSet()
+        return roots.flatMap { it.descendants() }.filter { it is CoroutineScope && !it.isCompleted }.toSet()
     }
 
     private fun unfinishedWork(): Set<Job> = runningCoroutines() - longLived
@@ -455,7 +489,10 @@ private class ScenarioRun<S : Any>(
     private fun busyCoroutines(): Set<Job> = unfinishedWork() - backend.waitingCoroutines()
 
     /** Work on any other dispatcher runs in real time. */
-    private fun Set<Job>.onTestDispatcher(): Set<Job> = filter { it.interceptor().let { on -> on === dispatcher || on === backgroundDispatcher } }.toSet()
+    private fun Set<Job>.onTestDispatcher(): Set<Job> = filter { it.interceptor() in virtualDispatchers }.toSet()
+
+    private val virtualDispatchers: Set<ContinuationInterceptor> get() =
+        setOf(dispatcher, backgroundDispatcher, Dispatchers.Main, Dispatchers.Main.immediate)
 
     /** Null for a coroutine that another thread is just creating: it is listed before it has a context. */
     private fun Job.interceptor(): ContinuationInterceptor? = try {

@@ -48,6 +48,19 @@ public interface TestEnvironment<S : Any> {
      */
     public val backgroundDispatcher: CoroutineDispatcher
 
+    /**
+     * Also follow the work of a scope that the app has made itself, such as the `viewModelScope` of a ViewModel, which then
+     * needs no change for the test:
+     *
+     * ```
+     * val model = InboxViewModel(api).also { environment.follow(it.viewModelScope) }
+     * ```
+     *
+     * Call it for every ViewModel that the adapter makes, for example one for each session. The main dispatcher is
+     * [dispatcher] while a scenario runs, so what the app does there needs no time.
+     */
+    public fun follow(scope: CoroutineScope)
+
     /** Produces the synthetic payloads. Call it from your fake data source. */
     public val backend: ControlledBackend
 

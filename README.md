@@ -41,18 +41,20 @@ maven("https://jitpack.io") {
 and in the module with your ViewModel:
 
 ```kotlin
-testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.6.2")
+testImplementation("com.github.AhmedSec8.android-session-isolation:session-isolation-client-report:v0.7.0")
 ```
 
-**2. Connect your ViewModel.** Hand it the test's state, scope and data source, and forward three calls:
+**2. Connect your ViewModel.** Nothing in the app changes. A small class in the test gives the ViewModel a made-up data source, copies what it shows, and forwards three calls:
 
 ```kotlin
 class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> {
-    private val model = InboxViewModel(
-        fetchMessage = environment.backend::respond,
-        inbox = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" },
-        scope = environment.scope,
-    )
+    private val model = InboxViewModel(api = { token -> environment.backend.respond(token) })
+    private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
+
+    init {
+        environment.follow(model.viewModelScope)
+        environment.scope.launch { model.state.collect { shown.value = it } }
+    }
 
     override fun signIn(login: SyntheticLogin) = model.signIn(login.user, login.token)
     override fun signOut() = model.signOut()
@@ -61,15 +63,7 @@ class InboxSubject(environment: TestEnvironment<Inbox>) : SessionSubject<Inbox> 
 }
 ```
 
-Most ViewModels make their state themselves. Leave that as it is, and copy what it shows; [an ordinary ViewModel](docs/METHOD.md#an-ordinary-viewmodel) has the whole example:
-
-```kotlin
-private val shown = environment.stateFlow(Inbox(), Inbox::loading, { it.error != null }) { "${it.user} ${it.message} ${it.error}" }
-
-init {
-    environment.scope.launch { model.state.collect { shown.value = it } }
-}
-```
+If the app removes the screen at sign-out, make a new ViewModel in `signIn()` and clear the old one in `signOut()`, as the app does: [example](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/UnchangedViewModelTest.kt).
 
 **3. Test it.**
 
@@ -88,7 +82,7 @@ FAIL AFTER_NEXT_LOAD: After the next user’s data has loaded
   The state was: user-b [syn:s1:r2] null
 ```
 
-If your app also changes its session or its state off the main thread, write `assertSessionIsolated(severalThreads = true)`; three more scenarios run then. A complete example is [`ViewModelIsolationTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/ViewModelIsolationTest.kt).
+If your app also changes its session or its state off the main thread, write `assertSessionIsolated(severalThreads = true)`; three more scenarios run then. If errors go to a snackbar, which this state does not know, write `accepted = setOf(EvidenceGap.ERROR_NOT_OBSERVED)`. The complete example is [`OrdinaryViewModelTest`](demo-app/src/test/kotlin/com/ahmedsec8/sessiondemo/app/OrdinaryViewModelTest.kt).
 
 ## A report for the client
 

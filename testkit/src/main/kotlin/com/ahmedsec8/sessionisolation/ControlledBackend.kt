@@ -28,7 +28,7 @@ import kotlin.coroutines.suspendCoroutine
 public class ControlledBackend internal constructor(
     private val recorder: TraceRecorder,
     private val mode: DeliveryMode,
-    private val rootJob: Job,
+    private val isRoot: (Job) -> Boolean,
 ) {
     private class Pending(
         val id: Int,
@@ -106,7 +106,7 @@ public class ControlledBackend internal constructor(
         waiting?.resume(Unit)
     }
 
-    /** Whether the app has asked from a coroutine that is not in the environment's scope, such as one of an ordinary viewModelScope. */
+    /** Whether the app has asked from a coroutine that nobody follows, such as one of a viewModelScope that was not named. */
     internal val askedFromOutside: Boolean get() = synchronized(lock) { requests.any { it.handler == null } }
 
     internal fun handlersFinished(ids: List<Int>): Boolean = synchronized(lock) {
@@ -146,18 +146,18 @@ public class ControlledBackend internal constructor(
     }
 
     /**
-     * The outermost coroutine that led to this request, or null if it was not launched in the environment's scope.
+     * The outermost coroutine that led to this request, or null if it was launched in a scope that nobody follows.
      * Only when this one ends is the app done with the response, including work after a dispatcher switch.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun outermostCoroutine(caller: Job): Job? {
         var outermost: Job? = null
         var current: Job? = caller
-        while (current != null && current !== rootJob) {
+        while (current != null && !isRoot(current)) {
             if (current is CoroutineScope) outermost = current
             current = current.parent
         }
-        return outermost.takeIf { current === rootJob }
+        return outermost.takeIf { current != null }
     }
 }
 
